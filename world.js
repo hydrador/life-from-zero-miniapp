@@ -54,23 +54,27 @@ function lighting(scene,renderer,night){
   return sun;
 }
 
-// One cutout per folded twig in the GLB gives a fine silhouette with no extra triangles.
+// The same small alpha mask covers every two-triangle twig in the GLB.
 function leafSpray(){
   const canvas=document.createElement("canvas");
   canvas.width=canvas.height=128;
   const ctx=canvas.getContext("2d");
   ctx.translate(64,64);
-  ctx.fillStyle="#fff";ctx.strokeStyle="#fff";ctx.lineWidth=2.4;
-  for(let i=0;i<5;i++){
-    ctx.rotate(1.25664);
-    ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,43);ctx.stroke();
+  ctx.strokeStyle="#c8c0a3";ctx.lineWidth=2.3;
+  for(let i=0;i<6;i++){
+    ctx.rotate(Math.PI/3);
+    ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(3,19,0,43);ctx.stroke();
     for(let n=0;n<5;n++){
       ctx.save();
-      ctx.translate(0,5+n*8);
-      ctx.rotate(n===4?0:(n%2?-.86:.89));
+      ctx.translate(0,4+n*8);
+      ctx.rotate(n===4?0:(n%2?-.86:.89)+.14*Math.sin(i+3*n));
+      ctx.scale(1,.9+.14*Math.cos(i*3+n));
+      ctx.fillStyle=["#ebedd8","#ffffed","#c7d5ac"][(i+n)%3];
       ctx.beginPath();ctx.moveTo(0,0);
       ctx.bezierCurveTo(-11,6,-6,16,0,23);
       ctx.bezierCurveTo(6,16,11,6,0,0);ctx.fill();
+      ctx.lineWidth=.92;ctx.strokeStyle="#fffde1";
+      ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,18);ctx.stroke();
       ctx.restore();
     }
   }
@@ -239,9 +243,9 @@ function dressMaterial(m,night,anisotropy,leaves,streetMap,windows,headlamp){
     m.side=THREE.DoubleSide;
     m.map=leaves;m.alphaTest=.35;
     m.onBeforeCompile=shader=>{
-      shader.fragmentShader=shader.fragmentShader.replace("#include <clipping_planes_fragment>",`
-        #include <clipping_planes_fragment>
-        if(length(vViewPosition)<3.15)discard;
+      shader.fragmentShader=shader.fragmentShader.replace("#include <alphatest_fragment>",`
+        diffuseColor.a*=smoothstep(2.35,3.8,length(vViewPosition));
+        #include <alphatest_fragment>
       `);
     };
   }
@@ -329,7 +333,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    asset.load(new URL("./assets/detailed-world.glb?v=city13",import.meta.url).href,gltf=>{
+    asset.load(new URL("./assets/detailed-world.glb?v=city15",import.meta.url).href,gltf=>{
       if(ended){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
