@@ -51,7 +51,7 @@ export function cityHud(host,day){
   const search=find("input"),list=find(".city-destinations");
   const touch=matchMedia("(pointer:coarse)").matches;
   const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
-  let tipUntil=0,selected,points=[],player,bike,roads,courts,selectRoute,clearControls,currentStop;
+  let tipUntil=0,selected,points=[],player,bike,roads,courts,streetEnd,selectRoute,clearControls,currentStop;
   function showPlaces(){
     const match=search.value.toLowerCase().trim().replaceAll("ё","е");
     const near=destinations.filter(p=>(destinationName(p)+" "+p.address).toLowerCase().replaceAll("ё","е").includes(match))
@@ -95,6 +95,7 @@ export function cityHud(host,day){
       currentStop=stop;
       player=p;bike=b;selectRoute=select;clearControls=clear;roads=layout.crossings;
       courts=layout.courts;
+      streetEnd=layout.limits[1];
       find(".city-map").innerHTML=mapMarkup(layout);loader.remove();
     },
     route(p,path){
@@ -116,7 +117,11 @@ export function cityHud(host,day){
       alt.hidden=!near||!canRide||player.ride;
       use.hidden=!player.ride&&!near&&!canRide;
       if(!use.hidden)setText(use,(touch?"":"E · ")+(player.ride?"Слезть":near===currentStop()&&near?"Осмотреть · "+near.label:near?"Войти · "+near.label:"Сесть"));
-      if(performance.now()>tipUntil)setText(instruction,touch?"Смахни для обзора":"WASD · движение   /   Мышь · обзор");
+      if(performance.now()>tipUntil){
+        const detour=Math.abs(player.z)>streetEnd-7;
+        const lastStreet=player.z<0?"Вокзальной":"Парковой";
+        setText(instruction,detour?"Ремонт дороги · объезд по "+lastStreet:touch?"Смахни для обзора":"WASD · движение   /   Мышь · обзор");
+      }
       if(selected){
         const reached=Math.hypot(player.x-selected.doorX,player.z-selected.doorZ)<1.48;
         if(reached){

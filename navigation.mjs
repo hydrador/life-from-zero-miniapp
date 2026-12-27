@@ -24,7 +24,10 @@ export function trafficSpeed(car,cars,player,bike,walkers,crossings,dt){
 
 // The rectangles are exported alongside the geometry. Blender +Y becomes Three.js −Z.
 export function streetGrid({limits:[east,south],blocks,props,crossings,parked:vehicles=[],courts=[]}) {
-  const obstacles = blocks.concat(props);
+  // Door handles and wall lights project 30 cm into the open courtyard.
+  const walls3D=blocks.concat(courts.flatMap(([x,z,r])=>
+    [-1,1].map(side=>[x,z+side*(r-.15),1.5,.15])));
+  const obstacles = walls3D.concat(props);
   const hits = (all,x,z,r) => all.some(([cx,cz,w,h])=>Math.abs(x-cx)<w+r && Math.abs(z-cz)<h+r);
   function blocked(x,z,r=.25) {
     return Math.abs(x)>east || Math.abs(z)>south || hits(obstacles,x,z,r);
@@ -56,13 +59,21 @@ export function streetGrid({limits:[east,south],blocks,props,crossings,parked:ve
     const body=vehicles.find(([a,b])=>x===a&&z===b)?.[2];
     return [x,z,w,h,body==="van"?1.8:body==="hatch"?1.2:1];
   });
+  // Soften the transition as the camera turns parallel to an outer wall or fence.
+  function edgeSpace(position,direction,boundary){
+    const gap=Math.max(.08,boundary-Math.abs(position));
+    const outward=Math.sign(position)*direction;
+    return 2*gap/(outward+Math.sqrt(outward*outward+.16*gap));
+  }
   function cameraSpace(x,z,yaw,limit){
     const dx=Math.sin(yaw),dz=Math.cos(yaw);
+    if(Math.abs(x)>east-limit-2)limit=Math.min(limit,edgeSpace(x,dx,east+.14));
+    if(Math.abs(z)>south-limit-2)limit=Math.min(limit,edgeSpace(z,dz,south+.32));
     let distance=0;
     for(let i=0;i<16 && distance<limit;i++){
       const u=x+dx*distance,v=z+dz*distance;
       let step=limit-distance;
-      for(const [a,b,w,h] of blocks){
+      for(const [a,b,w,h] of walls3D){
         step=Math.min(step,Math.max(Math.abs(u-a)-w,Math.abs(v-b)-h)-.16);
       }
       if(step<.001)break;

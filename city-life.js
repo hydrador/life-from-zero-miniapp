@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import {trafficSpeed} from "./navigation.mjs?v=city13";
+import {trafficSpeed} from "./navigation.mjs?v=city16";
 import {mergeGeometries} from "./vendor/three/examples/jsm/utils/BufferGeometryUtils.js";
 
 // Rounded clothing sections taper towards wrists and ankles. Local forward is −Z.
@@ -52,6 +52,15 @@ function humanParts(){
       ]),
       [oval(.014,.025,.016),skin,0,-.01,-.104],
       [new THREE.BoxGeometry(.034,.005,.006),0x713c36,0,-.05,-.094],
+    ]),
+    hardhat:part([
+      [garment([[0,.046],[.139,.046],[.136,.119],[.089,.169],[.025,.185],[0,.186]],1.12),0xf3ad24],
+      [oval(.149,.014,.181),0xf5c03a,0,.057,-.019],
+      [oval(.017,.041,.117),0xffcf54,0,.148,0],
+    ]),
+    vest:part([
+      ...[.10,.28].map(y=>[garment([[.204,0],[.206,.056]],.77),0xe6ecab,0,y,0]),
+      ...[-1,1].map(s=>[new THREE.BoxGeometry(.046,.18,.014),0xe6ecab,s*.103,.40,-.14]),
     ]),
     helmet:part([
       [garment([[0,.046],[.139,.046],[.138,.102],[.118,.148],[.079,.179],[0,.195]],1.15),0x1e303e,0,0,.006],
@@ -156,15 +165,21 @@ export function cityLife(scene,carParts,grid,avatar,layout){
     walkers.push({x,z,dir:offset%2?1:-1,yaw:offset%2?Math.PI:0,step:(.37*offset)%1,
       height,width,low:z-19,high:z+19});
   }
-  const shadows=shadowField(scene,walkers.length+2+cars.length);
+  const people=walkers.length+1;
+  // Reuse a single crew at the visible end of the district, outside pedestrian traffic.
+  const crew=(layout.workLanes||[]).map(([x,span],i)=>({x,span,offset:i*2.7,step:0,yaw:0}));
+  const crewIds=crew.map((_,i)=>people+i);
+  const shadows=shadowField(scene,people+1+crew.length+cars.length);
   const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
   const clothes=[0x4e655a,0x99422d,0x364866,0xb99462,0x4d384b,0x757675,0x1d3035];
   const playerColor={sun:0xca7729,mint:0x287a68,plum:0x783959,sky:0x366a98}[avatar]||0xca7729;
   const parts=humanParts();
-  const accessories={cap:[1,6,9],bun:[2,4,7,10],pack:[0,3,7],helmet:[0]};
+  const accessories={cap:[1,6,9],bun:[2,4,7,10],pack:[0,3,7],helmet:[0],vest:crewIds,hardhat:crewIds};
+  const bodies=[];
   for(const [name,geometry] of Object.entries(parts)){
     const sided=!["jacket","head"].includes(name)&&!accessories[name];
-    const mesh=new THREE.InstancedMesh(geometry,material,accessories[name]?.length??(walkers.length+1)*(sided?2:1));
+    const mesh=new THREE.InstancedMesh(geometry,material,accessories[name]?.length??(people+crew.length)*(sided?2:1));
+    if(!accessories[name])bodies.push([mesh,sided?2:1]);
     mesh.name=name;
     mesh.frustumCulled=false;mesh.receiveShadow=true;
     scene.add(mesh); parts[name]=mesh;
@@ -174,7 +189,7 @@ export function cityLife(scene,carParts,grid,avatar,layout){
       for(let i=0;i<colors.count;i++)if(colors.getX(i)<.99)colors.setXYZ(i,-colors.getX(i),-colors.getY(i),-colors.getZ(i));
       for(let i=0;i<mesh.count;i++){
         const who=sided?i>>1:i;
-        mesh.setColorAt(i,new THREE.Color(who?clothes[(who*5)%clothes.length]:playerColor));
+        mesh.setColorAt(i,new THREE.Color(who>=people?0xef621f:who?clothes[(who*5)%clothes.length]:playerColor));
       }
     }
   }
@@ -221,6 +236,9 @@ export function cityLife(scene,carParts,grid,avatar,layout){
     if(i===0){
       parts.helmet.visible=ride;
       if(ride)parts.helmet.setMatrixAt(0,head);
+    }else if(i>=people){
+      parts.hardhat.setMatrixAt(i-people,head);
+      parts.vest.setMatrixAt(i-people,jacket);
     }
     for(let j=0;j<2;j++){
       const s=j?1:-1,k=i*2+j,{forward,lift,pitch:ankle}=feet[j];
@@ -236,7 +254,30 @@ export function cityLife(scene,carParts,grid,avatar,layout){
     }
     shadows(i,x,y,z,.99,ride?1.92:.83,yaw);
   }
-  let phase=0,stride=0,run=0;
+  let phase=0,stride=0,run=0,workTime=0;
+  function updateCrew(z,dt){
+    const visible=Math.abs(z)>42&&crew.length>0;
+    for(const [mesh,perPerson] of bodies)mesh.count=(people+(visible?crew.length:0))*perPerson;
+    parts.hardhat.visible=parts.vest.visible=visible;
+    if(!visible){
+      for(let i=0;i<crew.length;i++)shadows(people+i,0,-1,0,0,0);
+      return;
+    }
+    workTime+=dt;
+    const end=Math.sign(z);
+    crew.forEach((worker,i)=>{
+      const {x,span,offset}=worker;
+      const rate=.96/span,t=workTime*rate+offset;
+      const dx=span*(Math.sin(t)-Math.sin(t-dt*rate));
+      worker.step=(worker.step+Math.abs(dx)/1.248)%1;
+      // Slow down to inspect the barricade before walking back along it.
+      const direction=Math.cos(t);
+      const angle=Math.atan2(-direction,end*.25);
+      worker.yaw+=Math.atan2(Math.sin(angle-worker.yaw),Math.cos(angle-worker.yaw))*(1-Math.exp(-7*dt));
+      person(people+i,x+span*Math.sin(t),.01,end*layout.workDepth,worker.yaw,worker.step,
+        THREE.MathUtils.smoothstep(Math.abs(direction),0,.42),0);
+    });
+  }
   // Compare a pedestrian with the line between the axles, including the ends.
   function clearance(w,x,z,yaw){
     const dx=w.x-x,dz=w.z-z;
@@ -256,7 +297,8 @@ export function cityLife(scene,carParts,grid,avatar,layout){
     run=player.ride?0:THREE.MathUtils.damp(run,THREE.MathUtils.smoothstep(speed,1.8,4.7),10,dt);
     if(!player.ride)phase=(phase+distance*(.5-.19*run)/Math.max(.32,2*(.312*stride+.028*run)))%1;
     person(0,player.x,grid.elevation(player.x,player.z),player.z,player.yaw,phase,stride,run,player.ride,lean);
-    shadows(walkers.length+1,bike.x,grid.elevation(bike.x,bike.z),bike.z,.82,2.1,bike.yaw);
+    updateCrew(player.z,dt);
+    shadows(people+crew.length,bike.x,grid.elevation(bike.x,bike.z),bike.z,.82,2.1,bike.yaw);
     walkers.forEach((w,i)=>{
       const speed=1.03+(i%5)*.083;
       const next=w.z+w.dir*speed*dt;
@@ -284,7 +326,7 @@ export function cityLife(scene,carParts,grid,avatar,layout){
       const yaw=(car.direction>0?Math.PI:0)+car.turn;
       transform.position.set(car.x,.012,car.z);transform.rotation.set(0,yaw,0);transform.updateMatrix();
       for(const group of carGroups)group.setMatrixAt(i,transform.matrix);
-      shadows(walkers.length+2+i,car.x,.012,car.z,2.7,5.3,yaw);
+      shadows(people+crew.length+1+i,car.x,.012,car.z,2.7,5.3,yaw);
     });
     for(const fleet of carGroups)fleet.instanceMatrix.needsUpdate=true;
   }

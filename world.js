@@ -5,9 +5,9 @@ import {bindDrag,citySwipes} from "./mobile.mjs?v=city13";
 import {GLTFLoader} from "./vendor/three/examples/jsm/loaders/GLTFLoader.js";
 import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.module.js";
 import {places,sights} from "./places.mjs?v=city13";
-import {streetGrid} from "./navigation.mjs?v=city13";
-import {cityLife} from "./city-life.js?v=city14";
-import {cityHud} from "./city-hud.js?v=city13";
+import {streetGrid} from "./navigation.mjs?v=city16";
+import {cityLife} from "./city-life.js?v=city16";
+import {cityHud} from "./city-hud.js?v=city16";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
 const storageKey="life-city-street-v2";
@@ -333,7 +333,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    asset.load(new URL("./assets/detailed-world.glb?v=city15",import.meta.url).href,gltf=>{
+    asset.load(new URL("./assets/detailed-world.glb?v=city16",import.meta.url).href,gltf=>{
       if(ended){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
@@ -515,8 +515,9 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     proximity();
     ground=THREE.MathUtils.damp(ground,grid.elevation(x,z),14,dt);
     const h=ground+1.38,close=1-THREE.MathUtils.smoothstep(distance,.2,2.1);
-    const ahead=1.42-.86*close;
-    const height=h+Math.tan(viewTilt)*distance+.27+close*1.15+boom.lift;
+    // Look out over the shoulder in tight spaces instead of aiming at the pavement.
+    const ahead=1.42+1.53*close;
+    const height=h+Math.tan(viewTilt)*distance+.27+close*.87+boom.lift;
     camera.position.set(x+s*distance,Math.min(boom.ceiling,height),z+c*distance);
     camera.lookAt(x-s*ahead,h-.14,z-c*ahead);
     updateVisibility(camera,renderer.shadowMap.needsUpdate);
