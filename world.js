@@ -1,11 +1,12 @@
 import * as THREE from "three";
-import {bindDrag,citySwipes} from "./mobile.mjs?v=city10";
+import {boulevardWindows} from "./interiors.js?v=city11";
+import {bindDrag,citySwipes} from "./mobile.mjs?v=city11";
 import {GLTFLoader} from "./vendor/three/examples/jsm/loaders/GLTFLoader.js";
 import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.module.js";
-import {places,sights} from "./places.mjs?v=city10";
-import {streetGrid} from "./navigation.mjs?v=city10";
-import {cityLife} from "./city-life.js?v=city10";
-import {cityHud} from "./city-hud.js?v=city10";
+import {places,sights} from "./places.mjs?v=city11";
+import {streetGrid} from "./navigation.mjs?v=city11";
+import {cityLife} from "./city-life.js?v=city11";
+import {cityHud} from "./city-hud.js?v=city11";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
 const storageKey="life-city-street-v2";
@@ -75,23 +76,103 @@ function leafSpray(){
   return new THREE.CanvasTexture(canvas);
 }
 
-function dressMaterial(m,night,anisotropy,leaves){
+// One street-level light map for the whole district. Red is contact shade, green is warm light.
+function streetLightMap(layout,night){
+  const canvas=document.createElement("canvas");
+  canvas.width=512;canvas.height=2048;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="black";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.translate(256,1024);ctx.scale(512/80,2048/416);
+  ctx.globalCompositeOperation="lighter";
+  function pool(x,z,rx,rz,color){
+    ctx.save();ctx.translate(x,z);ctx.scale(rx,rz);
+    const fade=ctx.createRadialGradient(0,0,0,0,0,1);
+    fade.addColorStop(0,color);fade.addColorStop(1,"black");
+    ctx.fillStyle=fade;ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  for(const [x,z,w,d] of layout.blocks){
+    for(let i=1;i<=8;i++){
+      const pad=i*.15;
+      ctx.fillStyle="rgb(29,0,0)";
+      ctx.fillRect(x-w-pad,z-d-pad,2*(w+pad),2*(d+pad));
+    }
+  }
+  for(const [x,z,w,d] of layout.props){
+    if(w===.99&&d===2.05)continue; // parked cars have separate contact shadows
+    pool(x,z,w+1,d+1,"#e00000");
+    if(night&&w===.19&&d===.19)pool(x,z,4.7,5.3,"#00dc00");
+  }
+  if(night)for(const p of places){
+    pool(p.doorX,p.doorZ,3.8,3.35,"#009e00");
+  }
+  const map=new THREE.CanvasTexture(canvas);map.flipY=false;
+  return map;
+}
+
+function dressMaterial(m,night,anisotropy,leaves,streetMap,windows,headlamp){
   if(!m?.color)return;
   const name=m.name;
   if(m.map)m.map.anisotropy=anisotropy;
   const tint={"warm limestone":0xe9cfad,"muted sage":0xadc2ab,"pale sand":0xffe2b9,"blue grey":0xaab5c2,
     "dusty rose brick":0xf0b198,"asphalt aggregate":0xabaeb4,"sidewalk concrete":0xc1bdba,"curb granite":0x9e9d99};
   for(const [suffix,hex] of Object.entries(tint))if(name.endsWith(suffix))m.color.setHex(hex);
+  if(/asphalt aggregate|sidewalk concrete|curb granite|^Facade |carved cream stone|limestone trim|road marking/.test(name)){
+    const asphalt=name.includes("asphalt");
+    const paint=name.includes("road marking");
+    m.customProgramCacheKey=()=>asphalt?"asphalt":paint?"paint":"stone";
+    m.onBeforeCompile=shader=>{
+      shader.uniforms.streetMap={value:streetMap};
+      shader.uniforms.headlamp={value:headlamp};
+      shader.vertexShader="varying vec3 streetCoord;\n"+shader.vertexShader.replace("#include <project_vertex>",`
+        #include <project_vertex>
+        streetCoord=(modelMatrix*vec4(transformed,1.)).xyz;
+      `);
+      shader.fragmentShader="varying vec3 streetCoord; uniform sampler2D streetMap; uniform vec4 headlamp;\n"+shader.fragmentShader.replace("#include <emissivemap_fragment>",`
+        #include <emissivemap_fragment>
+        vec3 sp=streetCoord;
+        vec2 groundLight=texture2D(streetMap,sp.xz/vec2(80.,416.)+.5).rg;
+        float rise=smoothstep(.15,3.8,sp.y);
+        diffuseColor.rgb*=1.-groundLight.r*(.48-.48*rise);
+        totalEmissiveRadiance+=vec3(1.,.51,.19)*groundLight.g*(1.-rise)*(.07+diffuseColor.rgb*.61);
+        ${night?`
+          vec2 offset=sp.xz-headlamp.xy;
+          float along=dot(offset,headlamp.zw);
+          float across=abs(dot(offset,vec2(headlamp.w,-headlamp.z)));
+          float width=.38+along*.32;
+          float beam=smoothstep(.72,2.4,along)*(1.-smoothstep(2.4,9.,along));
+          beam*=1.-smoothstep(.15,.98,across/max(.01,width));
+          beam*=1.-smoothstep(.45,1.52,sp.y);
+          totalEmissiveRadiance+=vec3(1.,.82,.54)*beam*(.09+diffuseColor.rgb*.46);
+        `:""}
+        ${asphalt?`
+          float roadX=min(abs(sp.x),abs(abs(sp.x)-18.5));
+          float lane=abs(roadX-1.54);
+          float wheel=1.-smoothstep(.02,.42,abs(lane-.79));
+          float grit=texture2D(map,sp.xz*.067).r;
+          float edge=1.-smoothstep(.0,.54,abs(abs(sp.x)-4.96));
+          diffuseColor.rgb*=clamp(.95+grit*.61-.125*wheel-.35*edge,.65,1.24);
+          roughnessFactor=clamp(roughnessFactor-.085*wheel,.49,1.);
+        `:paint?`
+          if(sp.y<.03){
+            float scuffs=fract(52.982*fract(dot(floor(sp.xz*52.),vec2(.06711,.00584))));
+            diffuseColor.rgb*=mix(.54,.91,mix(scuffs,.6,smoothstep(4.,15.,length(vViewPosition))));
+          }
+        `:""}
+      `);
+    };
+  }
   if(name.includes("shop glass")){
     m.color.setHex(0x253640);m.metalness=.54;m.roughness=.235;
     // Give each bay its own curtains and reflected surroundings, using the existing glass draw call.
     m.onBeforeCompile=shader=>{
       shader.uniforms.cityNight={value:night?1:0};
+      shader.uniforms.boulevardRooms={value:windows};
       shader.vertexShader="varying vec3 panePosition;\n"+shader.vertexShader.replace("#include <project_vertex>",`
         #include <project_vertex>
         panePosition=(modelMatrix*vec4(transformed,1.)).xyz;
       `);
-      shader.fragmentShader="varying vec3 panePosition; uniform float cityNight;\n"+shader.fragmentShader.replace("#include <emissivemap_fragment>",`
+      shader.fragmentShader="varying vec3 panePosition; uniform float cityNight; uniform sampler2D boulevardRooms;\n"+shader.fragmentShader.replace("#include <emissivemap_fragment>",`
         #include <emissivemap_fragment>
         #ifndef USE_INSTANCING
         vec3 p=panePosition;
@@ -106,8 +187,17 @@ function dressMaterial(m,night,anisotropy,leaves){
           vec3 glow=vec3(1.,.61,.28);
           float wall=abs(p.x);
           bool retail=(wall>6.76&&wall<6.87)||(wall>30.46&&wall<30.57);
-          bool apartment=p.x>0.&&wall<7.&&abs(p.z+11.6)<3.9;
-          if(p.y<3.36&&retail&&!apartment){
+          if(p.y<3.36&&retail&&wall<7.&&p.z>-15.5&&p.z<7.9){
+            // Project the eye ray through each pane onto its own recessed interior.
+            float row=floor((7.9-p.z)/7.8);
+            float center=4.-7.8*row;
+            vec2 wallHit=vec2(p.z-center,p.y)+ray.zy*(.86/(abs(ray.x)+.31));
+            vec2 local=vec2(.5+wallHit.x*sign(p.x)/9.,1.-wallHit.y/4.);
+            vec2 cell=vec2(step(0.,p.x),row);
+            vec3 room=texture2D(boulevardRooms,(cell+clamp(local,.015,.985))/vec2(2.,3.)).rgb;
+            float facing=smoothstep(.02,.85,abs(ray.x));
+            totalEmissiveRadiance+=room*(.28+facing*.72)*(.73+cityNight*.82);
+          }else if(p.y<3.36&&retail){
             float roomX=u+depth*.75;
             float roomY=p.y+ray.y*.82;
             float row=fract(roomY*2.15);
@@ -136,6 +226,8 @@ function dressMaterial(m,night,anisotropy,leaves){
     m.emissive.setHex(0xffcb79);m.emissiveIntensity=night?2:.22;
   }
   if(name.includes("taillight"))m.emissive.setHex(0xb32212);
+  if(name==="Warm LED lens"){m.emissive.setHex(0xffcc88);m.emissiveIntensity=night?2:.35;}
+  if(name==="Tail lamp")m.emissive.setHex(0xb01507);
   if(name.includes("foliage")||name.includes("Tree · shadow")){
     m.side=THREE.DoubleSide;
     m.map=leaves;m.alphaTest=.35;
@@ -179,9 +271,11 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   const input={x:0,z:0},keys=new Set(),events=new AbortController();
   const listen=(el,name,cb)=>el.addEventListener(name,cb,{signal:events.signal});
   const night=day%2===0;
-  let renderer,sun,frame,observer,grid,traffic,scooter,paintPath,near=null,canRide=false,target=null;
+  let renderer,sun,frame,observer,grid,traffic,scooter,paintPath,streetMap,windows,near=null,canRide=false,target=null;
   let last=0,ended=false,ready=false,drag=null,acceleration=0,distance=5.8,routeCell="",wheels=[];
-  let {player,bike}=trip,viewYaw=trip.heading,viewTilt=trip.tilt,ground;
+  let {player,bike}=trip,viewYaw=trip.heading,viewTilt=trip.tilt,ground,lean=0;
+  const headlamp=new THREE.Vector4(0,0,0,0);
+  let tailLamp,braking=0;
   let restoreSwipes;
   function lockSwipes(){
     if(!ended&&ready&&!restoreSwipes)restoreSwipes=citySwipes(window.Telegram?.WebApp);
@@ -199,7 +293,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     ended=true;if(ready)save();
     unlockSwipes();events.abort();cancelAnimationFrame(frame);observer?.disconnect();
     if(phone.open)phone.close();
-    dispose(scene);scene.environment?.dispose();sun?.shadow.dispose();renderer?.dispose();
+    dispose(scene);streetMap?.dispose();windows?.dispose();scene.environment?.dispose();sun?.shadow.dispose();renderer?.dispose();
   }
   function fail(error){
     if(ended)return;
@@ -228,16 +322,15 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    asset.load(new URL("./assets/detailed-world.glb?v=city10",import.meta.url).href,gltf=>{
+    asset.load(new URL("./assets/detailed-world.glb?v=city11",import.meta.url).href,gltf=>{
       if(ended){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
-        let layout,oldAvatar;
+        let layout;
         scene.add(model);model.updateMatrixWorld(true);
         model.traverse(o=>{
           if(o.userData.city_layout)layout=JSON.parse(o.userData.city_layout);
           if(o.name.startsWith("MOPED"))scooter=o;
-          if(o.name.startsWith("CHARACTER"))oldAvatar=o;
           if(o.userData.traffic&&o.isMesh)cars.push(o);
           if(o.isMesh){
             o.castShadow=!o.userData.traffic;o.receiveShadow=true;
@@ -245,11 +338,14 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
           }
         });
         if(!layout||!scooter)throw Error("Missing layout or scooter");
-        oldAvatar?.removeFromParent();if(oldAvatar)dispose(oldAvatar);
         scene.attach(scooter);
-        scooter.traverse(o=>{o.castShadow=false;if(/^(Front|Rear)_?tire/i.test(o.name))wheels.push(o);});
+        scooter.traverse(o=>{o.castShadow=false;if(/^(Front|Rear)_wheel$/.test(o.name))wheels.push(o);});
+        if(wheels.length!==2||!scooter.userData.wheelRadius)throw Error("Missing wheel assemblies");
         const leaves=leafSpray();
-        for(const m of materials)dressMaterial(m,night,Math.min(4,renderer.capabilities.getMaxAnisotropy()),leaves);
+        streetMap=streetLightMap(layout,night);
+        windows=boulevardWindows();
+        for(const m of materials)dressMaterial(m,night,Math.min(4,renderer.capabilities.getMaxAnisotropy()),leaves,streetMap,windows,headlamp);
+        tailLamp=[...materials].find(m=>m.name==="Tail lamp");
         grid=streetGrid(layout);
         grid.navigate(0,0);
         const unreachable=places.filter(p=>grid.blocked(p.doorX,p.doorZ)||!grid.waypoints(p.doorX,p.doorZ).length);
@@ -262,7 +358,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
           Object.assign(bike,space);
           if(player.ride)Object.assign(player,bike);
         }
-        traffic=cityLife(scene,cars,grid,avatar,layout,night);
+        traffic=cityLife(scene,cars,grid,avatar,layout);
         paintPath=routeDashes(scene,grid);
         hud.setup(layout,player,bike,selectRoute,clearControls,()=>tourStop);
         renderer.shadowMap.needsUpdate=true;ready=true;
@@ -374,7 +470,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     const moved=Math.hypot(x0-player.x,z0-player.z);
     if(player.ride){
       bike.x=player.x;bike.z=player.z;bike.yaw=player.yaw;
-      for(const wheel of wheels)wheel.rotateOnWorldAxis(axle,-moved/.32);
+      for(const wheel of wheels)wheel.rotateOnAxis(axle,-moved/scooter.userData.wheelRadius);
     }
     return moved;
   }
@@ -383,6 +479,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     if(ended||!ready)return;
     if(phone.open||document.hidden){last=now;frame=requestAnimationFrame(render);return;}
     const dt=Math.min(.055,Math.max(0,(now-last)/1000));last=now;
+    const previousYaw=player.yaw,previousSpeed=acceleration;
     const moved=dt?move(dt):0;
     const {x,z,ride}=player;
     // Keep baked street shadows near the player on the longer avenues.
@@ -391,9 +488,14 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       sun.position.z=sun.target.position.z+98;
       renderer.shadowMap.needsUpdate=true;
     }
-    traffic.update(player,bike,dt,moved);
-    scooter.position.set(bike.x,grid.elevation(bike.x,bike.z)+.03,bike.z);
-    scooter.rotation.y=bike.yaw;
+    const bank=dt?THREE.MathUtils.clamp((player.yaw-previousYaw)*moved/(dt*dt)*.012,-.15,.15):0;
+    lean=ride?THREE.MathUtils.damp(lean,bank,8,dt):0;
+    traffic.update(player,bike,dt,moved,lean);
+    scooter.position.set(bike.x,grid.elevation(bike.x,bike.z)+.023,bike.z);
+    scooter.rotation.set(0,bike.yaw,lean);
+    if(night)headlamp.set(bike.x,bike.z,ride?-Math.sin(bike.yaw):0,ride?-Math.cos(bike.yaw):0);
+    braking=ride&&previousSpeed>.6&&previousSpeed>acceleration?.28:Math.max(0,braking-dt);
+    if(tailLamp)tailLamp.emissiveIntensity=!ride?.08:braking>0?3.5:night?1.4:.38;
     if(target&&routeCell!==Math.round(x*2)+","+Math.round(z*2))refreshPath();
     const boom=grid.cameraSpace(x,z,viewYaw,ride?6.55:5.4);
     const s=Math.sin(viewYaw),c=Math.cos(viewYaw);
@@ -402,7 +504,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     ground=THREE.MathUtils.damp(ground,grid.elevation(x,z),14,dt);
     const h=ground+1.38,close=1-THREE.MathUtils.smoothstep(distance,.2,2.1);
     const ahead=1.42-.86*close;
-    camera.position.set(x+s*distance,h+Math.tan(viewTilt)*distance+.27+close*1.15,z+c*distance);
+    camera.position.set(x+s*distance,h+Math.tan(viewTilt)*distance+.27+close*1.15+boom.lift,z+c*distance);
     camera.lookAt(x-s*ahead,h-.14,z-c*ahead);
     renderer.render(scene,camera);frame=requestAnimationFrame(render);
   }

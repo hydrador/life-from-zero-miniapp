@@ -1,4 +1,4 @@
-import {places,sights} from "./places.mjs?v=city10";
+import {places,sights,destinationName} from "./places.mjs?v=city11";
 
 const names=["Вокзальная","Северная","Музейная","Литейная","Соборная","Театральная","Садовая","Почтовая","Южная","Парковая"];
 const destinations=[...places,...sights];
@@ -53,9 +53,9 @@ export function cityHud(host,day){
   let tipUntil=0,selected,points=[],player,bike,roads,selectRoute,clearControls,currentStop;
   function showPlaces(){
     const match=search.value.toLowerCase().trim().replaceAll("ё","е");
-    const near=destinations.filter(p=>(p.label+" "+p.address).toLowerCase().replaceAll("ё","е").includes(match))
+    const near=destinations.filter(p=>(destinationName(p)+" "+p.address).toLowerCase().replaceAll("ё","е").includes(match))
       .sort((a,b)=>Math.hypot(player.x-a.doorX,player.z-a.doorZ)-Math.hypot(player.x-b.doorX,player.z-b.doorZ));
-    list.innerHTML=near.map(p=>`<button data-go="${p.id}"><span><strong>${p.label}</strong><small>${p.address}</small></span><span>${selected===p?"Выбрано":"Маршрут"}</span></button>`).join("")||"<p>Ничего не найдено</p>";
+    list.innerHTML=near.map(p=>`<button data-go="${p.id}"><span><strong>${destinationName(p)}</strong><small>${p.address}</small></span><span>${selected===p?"Выбрано":"Маршрут"}</span></button>`).join("")||"<p>Ничего не найдено</p>";
   }
   function showMap(){
     if(!roads)return;

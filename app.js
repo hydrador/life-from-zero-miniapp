@@ -1,7 +1,7 @@
-import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs?v=city10";
-import {mountWorld} from "./world.js?v=city10";
-import {gameInsets} from "./mobile.mjs?v=city10";
-import {places, placeDetails, sights} from "./places.mjs?v=city10";
+import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs?v=city11";
+import {mountWorld} from "./world.js?v=city11";
+import {gameInsets} from "./mobile.mjs?v=city11";
+import {places, placeDetails, sights} from "./places.mjs?v=city11";
 
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");

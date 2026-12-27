@@ -28,6 +28,7 @@ export function streetGrid({limits:[east,south],blocks,props,crossings}) {
   }
   // Keep the requested yaw. Each step fits inside the free space up to the nearest facade.
   const poles=props.filter(([, ,w,d])=>w<=.25&&d<=.25);
+  const parked=props.filter(([, ,w,d])=>w===.99&&d===2.05);
   function cameraSpace(x,z,yaw,limit){
     const dx=Math.sin(yaw),dz=Math.cos(yaw);
     let distance=0;
@@ -50,7 +51,15 @@ export function streetGrid({limits:[east,south],blocks,props,crossings}) {
       const stop=Math.max(.12,along-radius);
       if(stop<distance)distance=stop+(distance-stop)*blend*blend*(3-2*blend);
     }
-    return {yaw,distance};
+    // Keep a low camera above car roofs without changing the steering direction.
+    let lift=0;
+    for(const [a,b,w,h] of parked){
+      const along=Math.min(distance,Math.max(0,(a-x)*dx+(b-z)*dz));
+      const gap=Math.max(Math.abs(x+along*dx-a)-w,Math.abs(z+along*dz-b)-h,0);
+      const k=Math.max(0,1-gap/1.6)*Math.min(1,along/1.5);
+      lift=Math.max(lift,k*k*(3-2*k));
+    }
+    return {yaw,distance,lift};
   }
 
   // Cache a flood from the destination. Moving the player only retraces the last few streets.

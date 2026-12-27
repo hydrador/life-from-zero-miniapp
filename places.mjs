@@ -1,8 +1,8 @@
 const central = [
   ["cafe", "Кафе", -6.35, 4],
   ["workshop", "Мастерская", 6.35, 4],
-  ["school", "Учёба", -6.35, -3.8],
-  ["work", "Работа", 6.35, -3.8],
+  ["school", "Лицей", -6.35, -3.8],
+  ["work", "Бюро", 6.35, -3.8],
   ["shop", "Магазин", -6.35, -11.6],
   ["apartment", "Квартиры", 6.35, -11.6],
   ["repair", "Ремонт", -6.35, 52],
@@ -35,6 +35,11 @@ export const places = [
     {id:`east-${index+1}`,label:sideEast[index],street:"Восточная улица",address:`Восточная улица, ${3+index*2}`,doorX:29.95,doorZ},
   ]),
 ];
+
+const activities={school:"Учёба",work:"Работа",apartment:"Дом"};
+export function destinationName(p){
+  return activities[p.id]?p.label+" · "+activities[p.id]:p.label;
+}
 
 export const placeDetails = {
   cafe: {description:"Загляни на смену или открой своё кафе, когда накопишь опыт и монеты.",action:"cafe",button:"Открыть кафе",image:"cafe",imageAlt:"Иллюстрация городского кафе"},
