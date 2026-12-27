@@ -22,6 +22,11 @@ export function trafficSpeed(car,cars,player,bike,walkers,crossings,dt){
   return Math.min(speedLimit,car.speed+dt*2,Math.sqrt(6*Math.max(0,free)),Math.max(0,free)*2);
 }
 
+// Keep the CSS arrow on the shortest turn, including across the ±π seam.
+export function routeAngle(previous,bearing){
+  return previous+Math.atan2(Math.sin(bearing-previous),Math.cos(bearing-previous));
+}
+
 // The rectangles are exported alongside the geometry. Blender +Y becomes Three.js −Z.
 export function streetGrid({limits:[east,south],blocks,props,crossings,parked:vehicles=[],courts=[]}) {
   // Door handles and wall lights project 30 cm into the open courtyard.
@@ -109,23 +114,31 @@ export function streetGrid({limits:[east,south],blocks,props,crossings,parked:ve
 
   // Cache a flood from the destination. Moving the player only retraces the last few streets.
   const halfX=Math.floor(east*2),halfZ=Math.floor(south*2),stride=2*halfX+3;
-  const walls=new Uint8Array(stride*(2*halfZ+3)),next=new Int32Array(walls.length);
+  const next=new Int32Array(stride*(2*halfZ+3));
   const cell=(x,z)=>(Math.round(z*2)+halfZ+1)*stride+Math.round(x*2)+halfX+1;
   const point=i=>[(i%stride-halfX-1)/2,(Math.floor(i/stride)-halfZ-1)/2];
-  walls.fill(1,0,stride);walls.fill(1,walls.length-stride);
-  for(let i=stride;i<walls.length;i+=stride)walls[i]=walls[i-1]=1;
-  for(const [x,z,w,h] of obstacles) {
-    const l=Math.max(-halfX,Math.ceil((x-w-.29)*2)),r=Math.min(halfX,Math.floor((x+w+.29)*2));
-    if(r<l)continue;
-    for(let row=Math.max(-halfZ,Math.ceil((z-h-.29)*2));row<=Math.min(halfZ,(z+h+.29)*2);row++) {
-      const base=cell(0,row/2);walls.fill(1,base+l,base+r+1);
+  function obstacleMap(radius){
+    const mask=new Uint8Array(next.length);
+    mask.fill(1,0,stride);mask.fill(1,mask.length-stride);
+    for(let i=stride;i<mask.length;i+=stride)mask[i]=mask[i-1]=1;
+    for(const [x,z,w,h] of obstacles) {
+      const l=Math.max(-halfX,Math.ceil((x-w-radius)*2)),r=Math.min(halfX,Math.floor((x+w+radius)*2));
+      if(r<l)continue;
+      for(let row=Math.max(-halfZ,Math.ceil((z-h-radius)*2));row<=Math.min(halfZ,(z+h+radius)*2);row++) {
+        const base=cell(0,row/2);mask.fill(1,base+l,base+r+1);
+      }
     }
+    return mask;
   }
+  // Leave room for both axles when turning at a corner.
+  const onFoot=obstacleMap(.29),onBike=obstacleMap(.915),exits=obstacleMap(.35);
+  let walls=onFoot;
   const directions=[-1,1,-stride,stride];
   const ridingCost=new Uint8Array(walls.length);
   for(let n=0;n<walls.length;n++){
     if(walls[n])continue;
     const [x,z]=point(n),a=Math.abs(x);
+    if(a>east-.695||Math.abs(z)>south-.695)onBike[n]=1;
     const lane=(a>=1&&a<=2.5)||Math.abs(a-18.5)<=2.65;
     const cross=crossings.some(v=>Math.abs(v-z)<3)&&a<23;
     ridingCost[n]=lane||cross?1:elevation(x,z)>.1?4:2;
@@ -134,7 +147,8 @@ export function streetGrid({limits:[east,south],blocks,props,crossings,parked:ve
     const center=cell(x,z);
     if(!walls[center])return center;
     let best=Infinity,index=0;
-    for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){
+    const range=2;
+    for(let a=-range;a<=range;a++)for(let b=-range;b<=range;b++){
       const n=center+a+b*stride;
       if(walls[n]!==0)continue;
       const [u,v]=point(n),d=(u-x)**2+(v-z)**2;
@@ -142,7 +156,8 @@ export function streetGrid({limits:[east,south],blocks,props,crossings,parked:ve
     }
     return index;
   }
-  function navigate(x,z,riding=false) {
+  function flood(x,z,riding) {
+    walls=riding?onBike:onFoot;
     const destination=closest(x,z);
     next.fill(0);
     if(!destination)return;
@@ -159,17 +174,62 @@ export function streetGrid({limits:[east,south],blocks,props,crossings,parked:ve
         (frontier[bucket]??=[]).push(n);
       }
     }
+    if(riding){
+      // A bike already parked in a tight spot can leave by a narrower path.
+      // Grow this fringe last so through traffic never shortcuts across it.
+      const fringe=[];
+      for(let n=stride;n<next.length-stride;n++){
+        if(next[n]||exits[n])continue;
+        for(const delta of directions){
+          if(!onBike[n+delta]&&next[n+delta]){
+            next[n]=n+delta;fringe.push(n);break;
+          }
+        }
+      }
+      for(const from of fringe)for(const delta of directions){
+        const n=from+delta;
+        if(!next[n]&&!exits[n]){next[n]=from;fringe.push(n);}
+      }
+      walls=exits;
+    }
   }
-  function waypoints(x,z) {
+  function trace(x,z) {
     let n=closest(x,z);
     if(!next[n])return [];
     const path=[[x,z]];
+    if(walls===exits&&n!==cell(x,z))path.push(point(n));
     while(n!==next[n]){
       const delta=next[n]-n;
       while(next[n]-n===delta)n=next[n];
       path.push(point(n));
     }
     return path;
+  }
+  let walk=[];
+  function navigate(x,z,riding=false){
+    walk=[];
+    if(riding&&elevation(x,z)>.1){
+      // Stop short of the entrance. Leave the zebra crossings, traffic lanes and doors clear.
+      const curb=Math.sign(x)*(Math.abs(x)>22?22.5:4);
+      flood(x,z,false);
+      const base=Math.round(z*2)/2;
+      for(let j=0;j<=32;j++){
+        const row=base+(j%2?1:-1)*Math.ceil(j/2)*.5;
+        if(Math.abs(row)>=south-1||crossings.some(c=>Math.abs(row-c)<7.25)||onBike[cell(curb,row)])continue;
+        walk=trace(curb,row);
+        if(!walk.length)continue;
+        flood(curb,row,true);
+        return walk[0];
+      }
+    }
+    flood(x,z,riding);
+    return null;
+  }
+  function waypoints(x,z){
+    const path=trace(x,z);
+    if(!walk.length||!path.length)return path;
+    if(path.length>1)path.pop();
+    return path.concat(walk);
   }
   return {blocked,fitBike,elevation,cameraSpace,navigate,waypoints};
 }

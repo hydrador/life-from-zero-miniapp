@@ -48,6 +48,7 @@ body:has(.world-shell) .topbar,.world-shell+footer { display:none }
 .map-key span::before { content:"";display:inline-block;width:8px;height:8px;background:#44beff;border-radius:50%;margin-right:6px }
 .map-key span:nth-child(2)::before { background:#a2e3bf;border-radius:2px }
 .map-key span:last-child::before { background:#efc787 }
+.map-stages { padding:0 4px 12px;color:#90ead3;text-align:center;font-size:13px;line-height:1.35 }
 .city-shortcuts { display:flex;gap:6px;flex-wrap:wrap }
 .city-shortcuts button { padding:11px 9px;margin-bottom:10px;border:1px solid #e6ba7640;color:#ffdb9a;border-radius:12px;background:#423a314d;font-size:13px;font-weight:600;flex:auto }
 .city-shortcuts button:hover { background:#56452f }
@@ -69,7 +70,9 @@ body:has(.world-shell) .topbar,.world-shell+footer { display:none }
   .city-phone svg { display:none }
   .city-location { padding:8px 12px;top:50px;min-width:180px }
   .city-location strong { font-size:14px }
-  .city-route { top:calc(var(--top) + 111px);width:max-content }
+  .city-route { top:calc(var(--top) + 111px);width:max-content;gap:6px;padding-left:9px;font-size:13px }
+  .city-route button { flex-shrink:0 }
+  .city-route strong { min-width:0 }
   .city-instruction { bottom:126px;font-size:12px }
   .world-stick { width:106px;height:106px }
   .city-controls .world-use { font-size:14px;padding:10px 13px }

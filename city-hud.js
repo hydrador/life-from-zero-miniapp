@@ -1,4 +1,5 @@
 import {places,sights,destinationName} from "./places.mjs?v=city13";
+import {routeAngle} from "./navigation.mjs?v=city17";
 
 const names=["Вокзальная","Северная","Музейная","Литейная","Соборная","Театральная","Садовая","Почтовая","Южная","Парковая"];
 const destinations=[...places,...sights];
@@ -15,7 +16,9 @@ function mapMarkup(layout){
   return `<svg viewBox="0 0 300 292" aria-label="Карта района. Слева Западная улица, в центре бульвар, справа Восточная улица." role="img">
     <rect x="97" y="5" width="196" height="282" rx="8" fill="#283c3b"/>${buildings}${vertical}${marks}${paths}${dots}
     <polyline class="map-line" stroke="#ffcd75" stroke-width="3" stroke-linejoin="round" fill="none"/>
+    <polyline class="map-drive" stroke="#79e8d0" stroke-width="3" stroke-linejoin="round" fill="none"/>
     <circle class="map-goal" r="6" fill="#fa984d" stroke="#ffdfab" stroke-width="2"/>
+    <g class="map-parking"><circle r="8" fill="#79e8d0"/><path d="M-2 5V-4H1Q6-4 4-1Q4 1 1 1H-2" stroke="#152932" stroke-width="1.8" fill="none"/></g>
     <rect class="map-bike" width="9" height="9" rx="2" fill="#a2e3bf" stroke="#17352b" stroke-width="2"/>
     <circle class="map-player" r="5" fill="#44beff" stroke="white" stroke-width="2"/>
     </svg>`;
@@ -39,6 +42,7 @@ export function cityHud(host,day){
       <div class="phone-head"><strong>Навигатор</strong><button class="city-close" aria-label="Закрыть телефон">×</button></div>
       <div class="city-map"></div>
       <div class="map-key"><span>Вы</span><span>Мопед</span><span>Входы</span></div>
+      <div class="map-stages" hidden>Бирюзовый путь до парковки · золотой пешком</div>
       <div class="city-shortcuts"><button class="city-find-bike">К мопеду</button><button class="city-tour"></button></div>
       <input type="search" aria-label="Поиск места" placeholder="Найти место или улицу">
       <div class="city-destinations"></div>
@@ -50,6 +54,8 @@ export function cityHud(host,day){
   const loader=find(".city-loader"),instruction=find(".city-instruction");
   const search=find("input"),list=find(".city-destinations");
   const touch=matchMedia("(pointer:coarse)").matches;
+  const bearing=find(".city-bearing"),distance=find(".city-distance");
+  let parking=null,angle=0,remaining="";
   const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
   let tipUntil=0,selected,points=[],player,bike,roads,courts,streetEnd,selectRoute,clearControls,currentStop;
   function showPlaces(){
@@ -71,7 +77,13 @@ export function cityHud(host,day){
     if(stop)setText(find(".city-tour"),"Прогулка · "+stop.label);
     find(".map-goal").style.display=selected?"":"none";
     if(selected)set(".map-goal",selected.doorX,selected.doorZ);
-    find(".map-line").setAttribute("points",points.map(([x,z])=>px(x)+","+py(z)).join(" "));
+    const parkAt=points.indexOf(parking);
+    const line=path=>path.map(([x,z])=>px(x)+","+py(z)).join(" ");
+    find(".map-line").setAttribute("points",line(parkAt<0?points:points.slice(parkAt)));
+    find(".map-drive").setAttribute("points",parkAt<0?"":line(points.slice(0,parkAt+1)));
+    find(".map-parking").style.display=parking?"":"none";
+    if(parking)find(".map-parking").setAttribute("transform",`translate(${px(parking[0])} ${py(parking[1])})`);
+    find(".map-stages").hidden=!parking;
     clearControls();search.value="";showPlaces();phone.showModal();phone.scrollTop=0;
     phoneButton.setAttribute("aria-expanded","true");
   }
@@ -98,12 +110,13 @@ export function cityHud(host,day){
       streetEnd=layout.limits[1];
       find(".city-map").innerHTML=mapMarkup(layout);loader.remove();
     },
-    route(p,path){
-      selected=p;points=path;route.hidden=!p;
+    route(p,path,stop){
+      selected=p;points=path;parking=stop;route.hidden=!p;
       if(p){
         setText(find(".city-route strong"),p.label);
-        const length=path.slice(1).reduce((sum,[x,z],i)=>sum+Math.hypot(x-path[i][0],z-path[i][1]),0);
-        setText(find(".city-distance"),length<1.6?"На месте":Math.ceil(length)+" м");
+        const to=parking?path.indexOf(parking)+1:path.length;
+        const length=path.slice(1,to).reduce((sum,[x,z],i)=>sum+Math.hypot(x-path[i][0],z-path[i][1]),0);
+        remaining=path.length?(parking?"До парковки ":"")+Math.max(1,Math.ceil(length))+" м":"Нет пути";
       }
     },
     tip(text){tipUntil=performance.now()+2400;setText(instruction,text);},
@@ -123,13 +136,15 @@ export function cityHud(host,day){
         setText(instruction,detour?"Ремонт дороги · объезд по "+lastStreet:touch?"Смахни для обзора":"WASD · движение   /   Мышь · обзор");
       }
       if(selected){
-        const reached=Math.hypot(player.x-selected.doorX,player.z-selected.doorZ)<1.48;
-        if(reached){
-          setText(find(".city-distance"),player.ride?"Припаркуйся":"На месте");
-          find(".city-bearing").hidden=true;
-        }else find(".city-bearing").hidden=false;
+        const atDoor=Math.hypot(player.x-selected.doorX,player.z-selected.doorZ)<1.48;
+        const atParking=parking&&Math.hypot(player.x-parking[0],player.z-parking[1])<1.25;
+        const reached=atDoor||atParking;
+        setText(distance,reached?(player.ride?"Слезь с мопеда":"На месте"):remaining);
+        bearing.hidden=!!reached||!points.length;
+        if(bearing.hidden)return;
         const [x,z]=points.find(([x,z])=>Math.hypot(player.x-x,player.z-z)>.75)||[selected.doorX,selected.doorZ];
-        find(".city-bearing").style.transform="rotate("+(Math.atan2(x-player.x,player.z-z)+heading)+"rad)";
+        angle=routeAngle(angle,Math.atan2(x-player.x,player.z-z)+heading);
+        bearing.style.transform="rotate("+angle+"rad)";
       }
     },
     error(message,retry){

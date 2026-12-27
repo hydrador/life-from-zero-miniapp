@@ -5,9 +5,9 @@ import {bindDrag,citySwipes} from "./mobile.mjs?v=city13";
 import {GLTFLoader} from "./vendor/three/examples/jsm/loaders/GLTFLoader.js";
 import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.module.js";
 import {places,sights} from "./places.mjs?v=city13";
-import {streetGrid} from "./navigation.mjs?v=city16";
-import {cityLife} from "./city-life.js?v=city16";
-import {cityHud} from "./city-hud.js?v=city16";
+import {streetGrid} from "./navigation.mjs?v=city17";
+import {cityLife} from "./city-life.js?v=city17";
+import {cityHud} from "./city-hud.js?v=city17";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
 const storageKey="life-city-street-v2";
@@ -19,7 +19,7 @@ try {
 }catch{}
 
 function dispose(root){
-  const resources=new Set();
+  const resources=new Set(),images=new Set();
   root.traverse(obj=>{
     if(obj.isInstancedMesh)resources.add(obj);
     if(obj.geometry)resources.add(obj.geometry);
@@ -29,7 +29,12 @@ function dispose(root){
       for(const value of Object.values(mat))if(value?.isTexture)resources.add(value);
     }
   });
-  for(const item of resources)item.dispose();
+  for(const item of resources){
+    if(item.isTexture&&item.image?.close)images.add(item.image);
+    item.dispose();
+  }
+  // Several glTF textures can share one decoded ImageBitmap.
+  for(const image of images)image.close();
 }
 
 function lighting(scene,renderer,night){
@@ -253,14 +258,23 @@ function dressMaterial(m,night,anisotropy,leaves,streetMap,windows,headlamp){
 
 function routeDashes(scene,grid){
   const material=new THREE.MeshBasicMaterial({color:0xffcd6b,transparent:true,opacity:.93,depthWrite:false,toneMapped:false});
-  const marks=new THREE.InstancedMesh(new THREE.PlaneGeometry(.14,.46).rotateX(-Math.PI/2),material,512);
+  const marks=new THREE.InstancedMesh(new THREE.PlaneGeometry(.14,.46).rotateX(-Math.PI/2),
+    material.clone(),512);
+  marks.material.color.setHex(0xffffff);
   marks.count=0;marks.frustumCulled=false;scene.add(marks);
   const marker=new THREE.Mesh(new THREE.RingGeometry(.54,.65,48).rotateX(-Math.PI/2),material);
   marker.visible=false;scene.add(marker);
+  const parkingRing=new THREE.Mesh(new THREE.RingGeometry(.93,1.05,48).rotateX(-Math.PI/2),
+    new THREE.MeshBasicMaterial({color:0x79e8d0,toneMapped:false}));
+  parkingRing.visible=false;scene.add(parkingRing);
+  const drive=new THREE.Color(0x79e8d0),walk=new THREE.Color(0xffcd6b);
   const transform=new THREE.Object3D();
-  return (path,goal)=>{
+  return (path,goal,parking)=>{
     marks.count=0;marker.visible=!!goal;
+    parkingRing.visible=!!parking;
+    if(parking)parkingRing.position.set(parking[0],grid.elevation(...parking)+.05,parking[1]);
     if(!goal)return;
+    const parkAt=path.indexOf(parking);
     marker.position.set(goal.doorX,grid.elevation(goal.doorX,goal.doorZ)+.045,goal.doorZ);
     for(let i=1;i<path.length;i++){
       const [x,z]=path[i-1],dx=path[i][0]-x,dz=path[i][1]-z,len=Math.hypot(dx,dz);
@@ -268,10 +282,12 @@ function routeDashes(scene,grid){
         const u=x+dx*t/len,v=z+dz*t/len;
         transform.rotation.y=Math.atan2(dx,dz);
         transform.position.set(u,grid.elevation(u,v)+.045,v);transform.updateMatrix();
+        marks.setColorAt(marks.count,i<=parkAt?drive:walk);
         marks.setMatrixAt(marks.count++,transform.matrix);
       }
     }
     marks.instanceMatrix.needsUpdate=true;
+    if(marks.instanceColor)marks.instanceColor.needsUpdate=true;
   };
 }
 
@@ -282,8 +298,8 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   const input={x:0,z:0},keys=new Set(),events=new AbortController();
   const listen=(el,name,cb)=>el.addEventListener(name,cb,{signal:events.signal});
   const night=day%2===0;
-  let renderer,sun,frame,observer,grid,traffic,scooter,paintPath,streetMap,windows,near=null,canRide=false,target=null;
-  let last=0,ended=false,ready=false,drag=null,acceleration=0,distance=5.8,routeCell="",wheels=[];
+  let renderer,sun,frame,observer,grid,traffic,scooter,paintPath,streetMap,windows,near=null,canRide=false,target=null,parking=null;
+  let last=0,ended=false,failed=false,ready=false,drag=null,acceleration=0,distance=5.8,routeCell="",wheels=[];
   let {player,bike}=trip,viewYaw=trip.heading,viewTilt=trip.tilt,ground,lean=0;
   const headlamp=new THREE.Vector4(0,0,0,0);
   let tailLamp,braking=0,updateVisibility;
@@ -305,11 +321,15 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     unlockSwipes();events.abort();cancelAnimationFrame(frame);observer?.disconnect();
     if(phone.open)phone.close();
     dispose(scene);streetMap?.dispose();windows?.dispose();scene.environment?.dispose();sun?.shadow.dispose();renderer?.dispose();
+    renderer?.forceContextLoss();
   }
   function fail(error){
-    if(ended)return;
+    if(ended||failed)return;
+    failed=true;
+    if(ready)save();
     console.error("City",error);
     ready=false;unlockSwipes();cancelAnimationFrame(frame);
+    if(phone.open)phone.close();
     if(!loader.isConnected)host.append(loader);
     hud.error("Проверь соединение и поддержку WebGL 2 в браузере.",()=>onEnter("retry"));
   }
@@ -328,13 +348,13 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     listen(canvas,"webglcontextlost",e=>{e.preventDefault();fail(new Error("WebGL context lost"));});
     listen(canvas,"webglcontextrestored",()=>onEnter("retry"));
     new THREE.TextureLoader().load(new URL("./assets/overcast_soil_puresky_1k.jpg",import.meta.url).href,texture=>{
-      if(ended){texture.dispose();return;}
+      if(ended||failed){texture.dispose();return;}
       texture.colorSpace=THREE.SRGBColorSpace;texture.mapping=THREE.EquirectangularReflectionMapping;
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     asset.load(new URL("./assets/detailed-world.glb?v=city16",import.meta.url).href,gltf=>{
-      if(ended){dispose(gltf.scene);return;}
+      if(ended||failed){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
         let layout;
@@ -381,6 +401,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
         lockSwipes();last=performance.now();render(last);
       }catch(e){fail(e);}
     },e=>{
+      if(ended||failed)return;
       if(e.total>0)find(".city-loader progress").value=e.loaded/e.total;
       if(e.loaded&&e.loaded===e.total)find(".city-loader span").textContent="Расставляем машины и прохожих…";
     },fail);
@@ -389,14 +410,14 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   function refreshPath(){
     const path=target?grid.waypoints(player.x,player.z):[];
     if(target&&path.length)path.push([target.doorX,target.doorZ]);
-    paintPath(path,target);hud.route(target,path);
+    paintPath(path,target,parking);hud.route(target,path,parking);
     routeCell=Math.round(player.x*2)+","+Math.round(player.z*2);
   }
   function selectRoute(p,faceRoute=false){
     if(p?.id==="bike"&&target&&target.id!=="bike")trip.afterBike=target.id;
     if(p?.id!=="bike")trip.afterBike=null;
     target=p;
-    if(p)grid.navigate(p.doorX,p.doorZ,player.ride);
+    parking=p?grid.navigate(p.doorX,p.doorZ,player.ride):null;
     if(p&&faceRoute){
       const first=grid.waypoints(player.x,player.z).find(([x,z])=>Math.hypot(x-player.x,z-player.z)>1.5);
       if(first)trip.heading=Math.atan2(player.x-first[0],player.z-first[1]);
@@ -525,7 +546,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   }
   listen(window,"blur",clearControls);
   listen(document,"visibilitychange",()=>{if(document.hidden)clearControls();});
-  listen(window,"pagehide",()=>{clearControls();save();});
+  listen(window,"pagehide",()=>{clearControls();if(ready)save();});
   listen(window,"keydown",e=>{
     if(!ready||phone.open||e.altKey||e.ctrlKey||e.metaKey)return;
     if(["KeyW","KeyA","KeyS","KeyD","KeyQ","KeyR","ArrowUp","ArrowLeft","ArrowRight","ArrowDown","ShiftLeft"].includes(e.code)){
