@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import {trafficSpeed} from "./navigation.mjs?v=city12";
+import {trafficSpeed} from "./navigation.mjs?v=city13";
 import {mergeGeometries} from "./vendor/three/examples/jsm/utils/BufferGeometryUtils.js";
 
 // Rounded clothing sections taper towards wrists and ankles. Local forward is −Z.

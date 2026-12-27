@@ -23,7 +23,7 @@ export function trafficSpeed(car,cars,player,bike,walkers,crossings,dt){
 }
 
 // The rectangles are exported alongside the geometry. Blender +Y becomes Three.js −Z.
-export function streetGrid({limits:[east,south],blocks,props,crossings,parked:vehicles=[]}) {
+export function streetGrid({limits:[east,south],blocks,props,crossings,parked:vehicles=[],courts=[]}) {
   const obstacles = blocks.concat(props);
   const hits = (all,x,z,r) => all.some(([cx,cz,w,h])=>Math.abs(x-cx)<w+r && Math.abs(z-cz)<h+r);
   function blocked(x,z,r=.25) {
@@ -86,7 +86,14 @@ export function streetGrid({limits:[east,south],blocks,props,crossings,parked:ve
       const k=Math.max(0,1-gap/1.6)*Math.min(1,along/1.5);
       lift=Math.max(lift,height*k*k*(3-2*k));
     }
-    return {yaw,distance,lift};
+    // Ease down before any part of the sight line enters an arch, even in reverse.
+    let ceiling=Infinity;
+    for(const [a,b] of courts){
+      const along=Math.min(distance,Math.max(0,(a-x)*dx+(b-z)*dz));
+      const gap=Math.max(0,Math.hypot(x+along*dx-a,z+along*dz-b)-3.8);
+      ceiling=Math.min(ceiling,2.18+.36*gap*gap);
+    }
+    return {yaw,distance,lift,ceiling};
   }
 
   // Cache a flood from the destination. Moving the player only retraces the last few streets.

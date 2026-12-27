@@ -1,4 +1,4 @@
-import {places,sights,destinationName} from "./places.mjs?v=city12";
+import {places,sights,destinationName} from "./places.mjs?v=city13";
 
 const names=["Вокзальная","Северная","Музейная","Литейная","Соборная","Театральная","Садовая","Почтовая","Южная","Парковая"];
 const destinations=[...places,...sights];
@@ -11,8 +11,9 @@ function mapMarkup(layout){
   const vertical=[-18.5,0,18.5].map(x=>`<path d="M${px(x)} 6V286" stroke="${x?"#647573":"#af9871"}" stroke-width="${(x?3.5:4.5)*184/(east*2)}"/>`).join("");
   const buildings=layout.blocks.map(([x,z,w,h])=>`<rect x="${px(x-w)}" y="${py(z-h)}" width="${w*2*184/(east*2)}" height="${h*2*280/(south*2)}" rx="2" fill="#404f50"/>`).join("");
   const dots=destinations.map(p=>`<circle cx="${px(p.doorX)}" cy="${py(p.doorZ)}" r="2.6" fill="#efc787"/>`).join("");
+  const paths=layout.courts.map(([x,z])=>`<path d="M${px(x-4.8)} ${py(z)}H${px(x+4.8)}" stroke="#a2e3bf" stroke-dasharray="3 2" stroke-width="1.75"/>`).join("");
   return `<svg viewBox="0 0 300 292" aria-label="Карта района. Слева Западная улица, в центре бульвар, справа Восточная улица." role="img">
-    <rect x="97" y="5" width="196" height="282" rx="8" fill="#283c3b"/>${buildings}${vertical}${marks}${dots}
+    <rect x="97" y="5" width="196" height="282" rx="8" fill="#283c3b"/>${buildings}${vertical}${marks}${paths}${dots}
     <polyline class="map-line" stroke="#ffcd75" stroke-width="3" stroke-linejoin="round" fill="none"/>
     <circle class="map-goal" r="6" fill="#fa984d" stroke="#ffdfab" stroke-width="2"/>
     <rect class="map-bike" width="9" height="9" rx="2" fill="#a2e3bf" stroke="#17352b" stroke-width="2"/>
@@ -50,7 +51,7 @@ export function cityHud(host,day){
   const search=find("input"),list=find(".city-destinations");
   const touch=matchMedia("(pointer:coarse)").matches;
   const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
-  let tipUntil=0,selected,points=[],player,bike,roads,selectRoute,clearControls,currentStop;
+  let tipUntil=0,selected,points=[],player,bike,roads,courts,selectRoute,clearControls,currentStop;
   function showPlaces(){
     const match=search.value.toLowerCase().trim().replaceAll("ё","е");
     const near=destinations.filter(p=>(destinationName(p)+" "+p.address).toLowerCase().replaceAll("ё","е").includes(match))
@@ -93,6 +94,7 @@ export function cityHud(host,day){
     setup(layout,p,b,select,clear,stop){
       currentStop=stop;
       player=p;bike=b;selectRoute=select;clearControls=clear;roads=layout.crossings;
+      courts=layout.courts;
       find(".city-map").innerHTML=mapMarkup(layout);loader.remove();
     },
     route(p,path){
@@ -106,8 +108,9 @@ export function cityHud(host,day){
     tip(text){tipUntil=performance.now()+2400;setText(instruction,text);},
     update(near,canRide,heading){
       const cross=roads.findIndex(z=>Math.abs(player.z-z)<3.96);
-       const zone=player.z<-70?"Северный район":player.z>70?"Южный район":"Старый город";
-      setText(location,cross>=0?names[cross]+" улица":Math.abs(player.x)<12?"Центральный бульвар":player.x<0?"Западная улица":"Восточная улица");
+      const zone=player.z<-70?"Северный район":player.z>70?"Южный район":"Старый город";
+      const courtyard=courts.some(([x,z,w])=>Math.abs(player.x-x)<3&&Math.abs(player.z-z)<w);
+      setText(location,courtyard?"Проходной двор":cross>=0?names[cross]+" улица":Math.abs(player.x)<12?"Центральный бульвар":player.x<0?"Западная улица":"Восточная улица");
       setText(sub,zone+"  ·  "+(player.ride?"Мопед":"Пешком")+"  ·  День "+day);
       const alt=find(".city-park");
       alt.hidden=!near||!canRide||player.ride;
