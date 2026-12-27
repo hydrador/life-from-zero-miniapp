@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {trafficSpeed} from "./navigation.mjs?v=city12";
 import {mergeGeometries} from "./vendor/three/examples/jsm/utils/BufferGeometryUtils.js";
 
 // Rounded clothing sections taper towards wrists and ankles. Local forward is −Z.
@@ -206,11 +207,7 @@ export function cityLife(scene,carParts,grid,avatar,layout){
     for(const part of Object.values(parts))part.instanceMatrix.needsUpdate=true;
     if(!carGroups.length)return;
     cars.forEach((car,i)=>{
-      const gap=Math.min(...[player,bike,...cars].map(p=>{
-        const d=(p.z-car.z)*car.direction;
-        return p!==car && d>0 && Math.abs(p.x-car.x)<1.48 ? d-(p.direction?4.7:3.2):Infinity;
-      }));
-      car.speed=Math.max(0,Math.min(car.speed+dt*2,5.9,gap*1.4));
+      car.speed=trafficSpeed(car,cars,player,bike,walkers,layout.crossings,dt);
       if(car.turn||car.direction*car.z>=184){
         car.turn=Math.min(Math.PI,car.turn+dt*Math.min(2.4,car.speed)/1.6);
         car.x=car.avenue-car.direction*1.6*Math.cos(car.turn);

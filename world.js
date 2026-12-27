@@ -1,12 +1,13 @@
 import * as THREE from "three";
-import {boulevardWindows} from "./interiors.js?v=city11";
-import {bindDrag,citySwipes} from "./mobile.mjs?v=city11";
+import {boulevardWindows} from "./interiors.js?v=city12";
+import {streetVisibility} from "./visibility.mjs?v=city12";
+import {bindDrag,citySwipes} from "./mobile.mjs?v=city12";
 import {GLTFLoader} from "./vendor/three/examples/jsm/loaders/GLTFLoader.js";
 import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.module.js";
-import {places,sights} from "./places.mjs?v=city11";
-import {streetGrid} from "./navigation.mjs?v=city11";
-import {cityLife} from "./city-life.js?v=city11";
-import {cityHud} from "./city-hud.js?v=city11";
+import {places,sights} from "./places.mjs?v=city12";
+import {streetGrid} from "./navigation.mjs?v=city12";
+import {cityLife} from "./city-life.js?v=city12";
+import {cityHud} from "./city-hud.js?v=city12";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
 const storageKey="life-city-street-v2";
@@ -275,7 +276,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   let last=0,ended=false,ready=false,drag=null,acceleration=0,distance=5.8,routeCell="",wheels=[];
   let {player,bike}=trip,viewYaw=trip.heading,viewTilt=trip.tilt,ground,lean=0;
   const headlamp=new THREE.Vector4(0,0,0,0);
-  let tailLamp,braking=0;
+  let tailLamp,braking=0,updateVisibility;
   let restoreSwipes;
   function lockSwipes(){
     if(!ended&&ready&&!restoreSwipes)restoreSwipes=citySwipes(window.Telegram?.WebApp);
@@ -322,7 +323,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    asset.load(new URL("./assets/detailed-world.glb?v=city11",import.meta.url).href,gltf=>{
+    asset.load(new URL("./assets/detailed-world.glb?v=city12",import.meta.url).href,gltf=>{
       if(ended){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
@@ -359,6 +360,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
           if(player.ride)Object.assign(player,bike);
         }
         traffic=cityLife(scene,cars,grid,avatar,layout);
+        updateVisibility=streetVisibility(model);
         paintPath=routeDashes(scene,grid);
         hud.setup(layout,player,bike,selectRoute,clearControls,()=>tourStop);
         renderer.shadowMap.needsUpdate=true;ready=true;
@@ -506,6 +508,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     const ahead=1.42-.86*close;
     camera.position.set(x+s*distance,h+Math.tan(viewTilt)*distance+.27+close*1.15+boom.lift,z+c*distance);
     camera.lookAt(x-s*ahead,h-.14,z-c*ahead);
+    updateVisibility(camera,renderer.shadowMap.needsUpdate);
     renderer.render(scene,camera);frame=requestAnimationFrame(render);
   }
   listen(window,"blur",clearControls);

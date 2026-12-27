@@ -1,5 +1,29 @@
+// The front bumper must stay behind the pedestrian crossing, even in the far lane.
+export function trafficSpeed(car,cars,player,bike,walkers,crossings,dt){
+  let free=Infinity;
+  function ahead(p,width,clearance){
+    const dz=(p.z-car.z)*car.direction;
+    if(dz>0&&Math.abs(p.x-car.x)<width)free=Math.min(free,dz-clearance);
+  }
+  ahead(player,1.52,3.2);ahead(bike,1.73,3.5);
+  for(const other of cars)if(other!==car)ahead(other,1.63,4.7);
+  function yieldTo(p){
+    if(Math.abs(p.x-car.avenue)>3.65||Math.abs(p.z-car.z)>19)return;
+    for(const z of crossings){
+      const stripe=z+(p.z<z?-5.25:5.25);
+      if(Math.abs(stripe-p.z)>1.24)continue;
+      const gap=(stripe-car.z)*car.direction;
+      if(gap>0)free=Math.min(free,gap-3.32);
+    }
+  }
+  if(!player.ride)yieldTo(player);
+  for(const p of walkers)yieldTo(p);
+  const speedLimit=car.turn?2.4:Math.min(5.9,2.4+Math.max(0,184-car.direction*car.z)*.65);
+  return Math.min(speedLimit,car.speed+dt*2,Math.sqrt(6*Math.max(0,free)),Math.max(0,free)*2);
+}
+
 // The rectangles are exported alongside the geometry. Blender +Y becomes Three.js −Z.
-export function streetGrid({limits:[east,south],blocks,props,crossings}) {
+export function streetGrid({limits:[east,south],blocks,props,crossings,parked:vehicles=[]}) {
   const obstacles = blocks.concat(props);
   const hits = (all,x,z,r) => all.some(([cx,cz,w,h])=>Math.abs(x-cx)<w+r && Math.abs(z-cz)<h+r);
   function blocked(x,z,r=.25) {
@@ -28,7 +52,10 @@ export function streetGrid({limits:[east,south],blocks,props,crossings}) {
   }
   // Keep the requested yaw. Each step fits inside the free space up to the nearest facade.
   const poles=props.filter(([, ,w,d])=>w<=.25&&d<=.25);
-  const parked=props.filter(([, ,w,d])=>w===.99&&d===2.05);
+  const parked=props.filter(([, ,w,d])=>w===.99&&d===2.05).map(([x,z,w,h])=>{
+    const body=vehicles.find(([a,b])=>x===a&&z===b)?.[2];
+    return [x,z,w,h,body==="van"?1.8:body==="hatch"?1.2:1];
+  });
   function cameraSpace(x,z,yaw,limit){
     const dx=Math.sin(yaw),dz=Math.cos(yaw);
     let distance=0;
@@ -53,11 +80,11 @@ export function streetGrid({limits:[east,south],blocks,props,crossings}) {
     }
     // Keep a low camera above car roofs without changing the steering direction.
     let lift=0;
-    for(const [a,b,w,h] of parked){
+    for(const [a,b,w,h,height] of parked){
       const along=Math.min(distance,Math.max(0,(a-x)*dx+(b-z)*dz));
       const gap=Math.max(Math.abs(x+along*dx-a)-w,Math.abs(z+along*dz-b)-h,0);
       const k=Math.max(0,1-gap/1.6)*Math.min(1,along/1.5);
-      lift=Math.max(lift,k*k*(3-2*k));
+      lift=Math.max(lift,height*k*k*(3-2*k));
     }
     return {yaw,distance,lift};
   }

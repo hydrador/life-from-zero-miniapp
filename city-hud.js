@@ -1,4 +1,4 @@
-import {places,sights,destinationName} from "./places.mjs?v=city11";
+import {places,sights,destinationName} from "./places.mjs?v=city12";
 
 const names=["Вокзальная","Северная","Музейная","Литейная","Соборная","Театральная","Садовая","Почтовая","Южная","Парковая"];
 const destinations=[...places,...sights];
