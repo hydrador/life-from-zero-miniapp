@@ -1,0 +1,28 @@
+.place-panel { max-width: 760px; padding: 18px; overflow: hidden }
+.place-panel .place-art { height: clamp(180px, 25vh, 286px); position: relative; display: grid; place-items: center; overflow: hidden; margin: -18px -18px 17px; border-radius: 16px 16px 0 0; background: radial-gradient(ellipse at 50% 40%, #405254, #202b30 78%) }
+.place-panel .place-art::after { content: ""; position: absolute; inset: auto 0 0; height: 35%; background: linear-gradient(transparent, #17213166); pointer-events: none }
+.place-panel .place-art img { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 9px 16px #0005) }
+.place-panel > p { max-width: 620px; margin: 8px 0 3px; font-size: 14px }
+.place-panel .primary { margin-top: 16px }
+.place-city-return { margin-top: 8px }
+.place-panel .delivery-card { margin-top: 14px; padding: 13px 15px; border: 1px solid #d5ad6a55; border-radius: 13px; background: linear-gradient(130deg,#443a30,#26303a); color: #f0dfbd }
+.place-panel .delivery-card p { margin-top: 5px; color: #d3c8b3; font-size: 13px }
+.place-panel > .secondary { margin: 12px 0 0 8px }
+@media (max-width: 700px) {
+  .place-panel { padding: 15px }
+  .place-panel .place-art { height: clamp(180px, 58vw, 270px); margin: -15px -15px 15px }
+  .place-panel > p { font-size: 13px }
+}
+
+.courier-route { margin-bottom:16px; min-height:46px; gap:12px; padding:11px 16px; font-size:14px; border-color:#bf976256; color:#f5ce94; background:linear-gradient(105deg,#473939,#22334a) }
+.courier-route:hover { border-color:#e8c788; background:#473b37 }
+
+.place-panel > button { vertical-align:middle }
+.place-panel .secondary:disabled { opacity:.62 }
+.place-panel .place-art img { padding:8px; min-height:0; max-height:100% }
+@media (min-width: 850px) {
+  .place-panel { max-width:none; min-height:284px; padding:24px; display:flow-root }
+  .place-panel .place-art { width:42%; height:285px; float:left; margin:-24px 24px -24px -24px }
+  .place-panel .delivery-card { margin-left:42% }
+  .place-panel > p { max-width:none; font-size:16px }
+}

@@ -30,7 +30,8 @@ export const dailyGoal = s => dailyGoals[(s.day - 1) % dailyGoals.length];
 export function newGame() {
   return {day: 1, coins: 100, energy: 100, xp: 0, home: false, cafe: false,
     pending_event: false, track: "", daily_work: 0, daily_study: 0, daily_claimed: false,
-    story_step: 0, story_day: 0, story_route: "", avatar: "sun", tutorial: 0, tutorialHidden: false, updatedAt: 0};
+    story_step: 0, story_day: 0, story_route: "", avatar: "sun", tutorial: 0, tutorialHidden: false,
+    day_sleep_used: false, delivery: false, delivery_day: 0, tour_step: 0, updatedAt: 0};
 }
 
 export const level = s => 1 + Math.floor(s.xp / 50);
@@ -51,6 +52,7 @@ export function achievements(s) {
     ["Свой дом", "Купи жильё.", s.home],
     ["Собственное кафе", "Открой кафе.", s.cafe],
     ["Мастерская", "Заверши историю мастерской.", s.story_step === 3],
+    ["Знаток города", "Пройди прогулку от часов до Северного сада.", s.tour_step === 3],
   ];
 }
 
@@ -84,6 +86,10 @@ export function validSave(s) {
     (s.track === "" || Object.hasOwn(tracks, s.track)) &&
     [s.daily_work, s.daily_study].every(v => Number.isInteger(v) && v >= 0 && v <= 2) &&
     typeof s.daily_claimed === "boolean" &&
+    typeof s.day_sleep_used === "boolean" && typeof s.delivery === "boolean" &&
+    Number.isSafeInteger(s.delivery_day) && s.delivery_day >= 0 && s.delivery_day <= s.day &&
+    (!s.delivery || s.delivery_day >= 1) &&
+    Number.isInteger(s.tour_step) && s.tour_step >= 0 && s.tour_step <= 3 &&
     Object.hasOwn(avatars, s.avatar) &&
     Number.isInteger(s.story_step) && s.story_step >= 0 && s.story_step <= 3 &&
     Number.isSafeInteger(s.story_day) && s.story_day >= 0 && s.story_day <= s.day &&
@@ -99,7 +105,8 @@ export function normalizeSave(s) {
   const updated = {...s, track: s.track ?? "", daily_work: s.daily_work ?? 0,
     daily_study: s.daily_study ?? 0, daily_claimed: s.daily_claimed ?? false,
     story_step: s.story_step ?? 0, story_day: s.story_day ?? 0, story_route: s.story_route ?? "",
-    avatar: s.avatar ?? "sun"};
+    avatar: s.avatar ?? "sun", day_sleep_used: s.day_sleep_used ?? false,
+    delivery: s.delivery ?? false, delivery_day: s.delivery_day ?? 0, tour_step: s.tour_step ?? 0};
   return validSave(updated) ? updated : null;
 }
 
@@ -153,6 +160,52 @@ export function applyAction(state, action) {
     s.energy -= 15; s.coins -= 10; s.xp += xp; s.daily_study = Math.min(2,s.daily_study+1);
     return done(`Учёба завершена. −10 монет, +${xp} опыта.`);
   }
+  if (action.startsWith("visit_")) {
+    const stops = ["clock", "fountain", "garden"];
+    if (s.tour_step >= stops.length || action.slice(6) !== stops[s.tour_step]) return fail("Этот этап прогулки сейчас недоступен.");
+    s.tour_step++;
+    s.xp += 10;
+    return done(s.tour_step === stops.length ? "Знаток города! Прогулка завершена. +10 опыта." :
+      `Прогулка · ${s.tour_step} из ${stops.length}. +10 опыта.`);
+  }
+  if (action === "delivery_pickup") {
+    if (s.delivery) return fail("Посылка уже у тебя. Отнеси её в редакцию.");
+    if (s.delivery_day === s.day) return fail("Сегодня ты уже выполнял курьерский заказ.");
+    if (s.energy < 10) return fail("Для доставки нужно хотя бы 10 энергии.");
+    s.delivery = true; s.delivery_day = s.day;
+    return done("Посылка получена. Доставь её в редакцию по адресу Центральный бульвар, 34.");
+  }
+  if (action === "delivery_dropoff") {
+    if (!s.delivery) return fail("Сначала забери посылку на почте.");
+    if (s.energy < 10) return fail("Для доставки нужно 10 энергии.");
+    s.delivery = false; s.delivery_day = s.day; s.energy -= 10; s.coins += 40; s.xp += 15;
+    return done("Посылка доставлена! +40 монет, +15 опыта.");
+  }
+  if (action === "sleep_hour") {
+    if (s.day_sleep_used) return fail("Сегодня ты уже спал днём. Отдохнуть до нового дня можно дома.");
+    if (s.energy === 100) return fail("Энергия уже полная.");
+    const restored = Math.min(20,100-s.energy);
+    s.energy += restored; s.day_sleep_used = true;
+    return done(`Ты поспал час. +${restored} энергии. Игровой день продолжается.`);
+  }
+  if (action === "snack" || action === "coffee") {
+    const cost = action === "coffee" ? 10 : 8;
+    const restored = action === "coffee" ? 15 : 10;
+    if (s.energy === 100) return fail("Энергия уже полная.");
+    if (s.coins < cost) return fail(`Нужно ${cost} монет.`);
+    const actual = Math.min(restored,100-s.energy);
+    s.coins -= cost; s.energy += actual;
+    return done(`${action === "coffee" ? "Кофе" : "Перекус"}: −${cost} монет, +${actual} энергии. День продолжается.`);
+  }
+  if (action === "medicine" || action === "salon_service") {
+    const cost = action === "medicine" ? 18 : 20;
+    const restored = action === "medicine" ? 25 : 15;
+    if (s.energy === 100) return fail("Энергия уже полная.");
+    if (s.coins < cost) return fail(`Нужно ${cost} монет.`);
+    const actual = Math.min(restored,100-s.energy);
+    s.coins -= cost; s.energy += actual;
+    return done(`${action === "medicine" ? "Лекарство" : "Процедура"}: −${cost} монет, +${actual} энергии. День продолжается.`);
+  }
   if (action === "claim") {
     const [,work,study,reward] = dailyGoal(s);
     if (s.daily_claimed) return fail("Награда за день уже получена.");
@@ -173,7 +226,7 @@ export function applyAction(state, action) {
     if (s.energy === 100) return fail("Энергия уже полная. Сначала поработай или поучись.");
     const income = (s.home ? 10 : 0) + (s.cafe ? 30 : 0);
     s.day++; s.energy = 100; s.coins += income; s.pending_event = true;
-    s.daily_work = 0; s.daily_study = 0; s.daily_claimed = false;
+    s.daily_work = 0; s.daily_study = 0; s.daily_claimed = false; s.day_sleep_used = false;
     return done(`Новый день! Энергия восстановлена. Доход от имущества +${income} монет.`);
   }
   if (action === "home") {

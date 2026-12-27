@@ -1,4 +1,6 @@
-import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs";
+import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs?v=city9";
+import {mountWorld} from "./world.js?v=city9";
+import {places, placeDetails, sights} from "./places.mjs?v=city9";
 
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
@@ -9,7 +11,7 @@ const tutorial = [
   ["Начни новый день", "Отдых восстановит энергию. С каждым новым днём появляется событие.", "rest", "К отдыху"],
   ["Прими решение", "Выбери один из вариантов события. Решение принесёт монеты или опыт.", "event", "К событию"],
 ];
-let state = newGame(), page = "city", cloud = null, saving = false, dirty = false;
+let state = newGame(), page = "city", place = "apartment", worldTarget = null, worldCleanup = null, cloud = null, saving = false, dirty = false;
 let saveStatus = "На устройстве", toastTimer;
 
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -86,14 +88,13 @@ function stat(label, value, symbol, color, extra = "") {
 }
 
 function hero() {
-  const first = state.day === 1 && state.xp === 0;
   const district = districtArt(state), night = state.day % 2 === 0;
   return `<section class="hero ${night?"night":""}" aria-label="Центральный район">
     <div class="hero-art"><img src="assets/${district}.webp" alt="${night?"Ночной":"Вечерний"} городской квартал" fetchpriority="high"></div>
     <div class="hero-copy"><div class="eyebrow">День ${String(state.day).padStart(2,"0")} · Твой город</div>
       <h1>Твой город.<br> <span>Твоя история.</span></h1>
       <p>Развивай карьеру, открывай бизнес и выбирай, какой будет твоя жизнь.</p>
-      <button class="primary" data-${first ? 'action="work"' : 'command="actions"'}>${first ? "Начать работу" : "К действиям"} ${icon("arrow")}</button>
+      <button class="primary" data-page="world">Войти в 3D-город ${icon("arrow")}</button>
     </div><div class="location">${icon("pin")} ${state.home || state.cafe ? "Твой квартал" : "Центральный район"}</div>
   </section>`;
 }
@@ -193,11 +194,50 @@ function storyPage() {
 function cityPage() {
   return `${hero()}${stats()}<div class="home-grid"><section id="actions">
     <div class="section-head"><div><h2>Чем займёмся?</h2><p>Выбери действие для текущего дня.</p></div></div>
+    ${!state.pending_event && (state.delivery || state.delivery_day !== state.day) ? `<button class="secondary courier-route" data-command="courier-route">${state.delivery?"Продолжить доставку · редакция":"Курьерская миссия · почта"} ${icon("arrow")}</button>` : ""}
+    ${!state.pending_event && sights[state.tour_step] ? `<button class="secondary courier-route" data-command="tour-route">Прогулка · ${sights[state.tour_step].label} · ${state.tour_step+1}/3 ${icon("arrow")}</button>` : ""}
     ${eventPanel()}<div class="action-grid">
       ${actionCard("work","Работа",`−${state.track==="engineer"?15:20} энергии · монеты и опыт`,"work")}
       ${actionCard("study","Учёба",`−10 монет · +${state.track==="design"?30:25} опыта`,"study")}
       ${actionCard("rest","Отдых","Новый день · энергия 100","rest")}
     </div>${dailyPanel()}</section><aside class="side-stack">${guide()}${goal()}${storyPanel()}</aside></div>`;
+}
+
+function placePage() {
+  const placeData = places.find(item=>item.id===place) || places.find(item=>item.id==="apartment");
+  const detail = placeDetails[placeData.id];
+  const ownsCafe = placeData.id === "cafe" && state.cafe;
+  const lockedCafe = placeData.id === "cafe" && (level(state)<3 || state.coins<600);
+  const blockedAction = state.pending_event || ownsCafe || lockedCafe ||
+    ((detail.action === "coffee" && state.coins<10) || (detail.action === "snack" && state.coins<8) ||
+      (detail.action === "medicine" && state.coins<18) || (detail.action === "salon_service" && state.coins<20) ||
+      (["coffee","snack","sleep_hour","medicine","salon_service"].includes(detail.action) && state.energy===100) ||
+      (detail.action === "sleep_hour" && state.day_sleep_used));
+  const summary = ownsCafe ? "Кафе уже твоё. Доход поступит при начале нового дня." :
+    placeData.id === "cafe" ? (level(state)<3 ? "Для открытия кафе нужен 3-й уровень." : `Цена открытия — 600 монет. Сейчас у тебя ${fmt(state.coins)}.`) : detail.description;
+  const isPost = placeData.id === "post", isEditorial = placeData.id === "editorial";
+  const deliveryUsed = state.delivery_day === state.day;
+  const deliveryPanel = isPost ? `<div class="delivery-card"><strong>Курьерский заказ</strong><p>Забери посылку здесь и доставь её в редакцию: ${places.find(item=>item.id==="editorial").address}.</p></div>` :
+    isEditorial && state.delivery ? `<div class="delivery-card"><strong>Посылка у тебя</strong><p>Доставь её сюда: ${placeData.address}. Заказ оплачивается один раз за игровой день.</p></div>` : "";
+  const button = isPost
+    ? `<button class="primary" data-action="delivery_pickup" ${state.pending_event||state.delivery||deliveryUsed||state.energy<10?"disabled":""}>${state.delivery?"Посылка уже у тебя":deliveryUsed?"Заказ на сегодня выполнен":state.energy<10?"Нужно 10 энергии":"Забрать посылку"} ${icon("arrow")}</button>`
+    : isEditorial && state.delivery
+      ? `<button class="primary" data-action="delivery_dropoff" ${state.pending_event||state.energy<10?"disabled":""}>Доставить посылку · +40 монет, +15 опыта ${icon("arrow")}</button>`
+      : placeData.id === "workshop"
+        ? `<button class="primary" data-page="story">${detail.button} ${icon("arrow")}</button>`
+        : `<button class="primary" data-action="${detail.action}" ${blockedAction?"disabled":""}>${ownsCafe?"Уже твоё":detail.button} ${icon("arrow")}</button>`;
+  const status = isPost && !state.delivery && !deliveryUsed ? "Доставь посылку в другой конец города. Награда за рейс — 40 монет и 15 опыта. Потребуется 10 энергии." :
+    isPost && state.delivery ? "Посылка у тебя · пункт назначения: редакция" :
+    isPost && deliveryUsed ? "Сегодняшний курьерский заказ уже использован" :
+    placeData.id === "apartment" && state.day_sleep_used ? "Сегодня ты уже поспал час" : summary;
+  const sleepButton = placeData.id === "apartment"
+    ? `<button class="secondary" data-action="sleep_hour" ${state.pending_event||state.day_sleep_used||state.energy===100?"disabled":""}>${state.day_sleep_used?"Уже спал сегодня":"Поспать час · +20 энергии"}</button>` : "";
+  return `<div class="page-head"><button class="text-button" data-page="world">← Вернуться на улицу</button><h1 class="page-title">${placeData.label}</h1><p class="page-sub">${placeData.address} · День ${state.day}</p></div>
+    ${stats()}<section class="panel place-panel"><div class="place-art"><img src="assets/${detail.image}.webp" alt="${detail.imageAlt}"></div><p>${status}</p>
+    ${deliveryPanel}${button}${sleepButton}
+    ${placeData.id==="cafe"?`<button class="secondary" data-action="work" ${state.pending_event?"disabled":""}>Взять смену</button>`:""}
+    ${isPost&&deliveryUsed?`<button class="secondary" data-action="work" ${state.pending_event?"disabled":""}>Разобрать почту</button>`:""}${state.pending_event?'<p>Сначала заверши событие дня в городе.</p>':""}
+    </section><button class="text-button place-city-return" data-page="city">В город</button>`;
 }
 
 function propertyCard(kind, title, price, income, owned, locked) {
@@ -243,16 +283,32 @@ function profilePage() {
 }
 
 function render() {
-  app.innerHTML = (page==="city" ? cityPage() : page==="property" ? propertyPage() :
+  worldCleanup?.(); worldCleanup=null;
+  app.innerHTML = (page==="world" ? `<section class="world-shell" aria-label="Интерактивный 3D-город"></section>` : page==="place" ? placePage() : page==="city" ? cityPage() : page==="property" ? propertyPage() :
     page==="story" ? storyPage() : profilePage()) +
     `<footer class="page-sub" style="margin-top:24px">Прогресс · <span data-save-status>${saveStatus}</span></footer>`;
   app.setAttribute("aria-busy","false");
   document.querySelectorAll(".navigation [data-page]").forEach(b =>
     b.dataset.page===page ? b.setAttribute("aria-current","page") : b.removeAttribute("aria-current"));
+  if(page==="world") worldCleanup=mountWorld(app.querySelector(".world-shell"),{
+    day:state.day,avatar:state.avatar,delivery:state.delivery,initialTarget:worldTarget,
+    tourStop:state.pending_event?null:sights[state.tour_step],
+    onVisit(id){
+      const result=applyAction(state,"visit_"+id);
+      if(result.changed){state=result.state;persist();}
+      notify(result.message);
+      return sights[state.tour_step];
+    },
+    onEnter(id){
+      if(id==="back"){go("city");return;}
+      if(id==="retry"){go("world",worldTarget);return;}
+      place=id;go("place");
+    }
+  });
 }
 
-function go(next) {
-  page = next; render(); window.scrollTo({top:0, behavior:"instant"});
+function go(next, target=null) {
+  page = next; worldTarget = next === "world" ? target : null; render(); if(next!=="world")window.scrollTo({top:0, behavior:"instant"});
 }
 
 function focusAction(target) {
@@ -269,8 +325,14 @@ document.addEventListener("click", e => {
   if (b.dataset.page) { go(b.dataset.page); return; }
   const action = b.dataset.action;
   if (action) {
+    if(action==="story"){go("story");return;}
     const result = applyAction(state, action);
-    if (result.changed) { state = result.state; persist(); render(); }
+    if (result.changed) {
+      state = result.state; persist();
+      if(action==="delivery_pickup")go("world","editorial");
+      else if(action==="rest" && page==="place")go("city");
+      else render();
+    }
     notify(result.message);
     if (action==="rest" && result.changed) document.querySelector("#event")?.scrollIntoView({behavior:"smooth",block:"center"});
     return;
@@ -283,6 +345,10 @@ document.addEventListener("click", e => {
     state = {...state,tutorialHidden:true}; persist(); render();
   } else if (command==="actions") {
     document.querySelector("#actions")?.scrollIntoView({behavior:"smooth",block:"start"});
+  } else if (command==="courier-route") {
+    go("world",state.delivery?"editorial":"post");
+  } else if (command==="tour-route") {
+    go("world",sights[state.tour_step]?.id);
   } else if (command?.startsWith("focus-")) focusAction(command.slice(6));
 });
 
@@ -303,3 +369,5 @@ async function start() {
 }
 
 start().catch(() => { render(); notify("Не удалось подключить сохранение Telegram."); });
+
+

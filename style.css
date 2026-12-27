@@ -154,6 +154,7 @@ button:hover .card-art img { transform: translateY(-3px) scale(1.035) }
 .toast { position: fixed; z-index: 5; bottom: 22px; left: 50%; transform: translate(-50%, 14px); opacity: 0; pointer-events: none; max-width: min(90vw, 480px); padding: 12px 17px; border: 1px solid #50627a; border-radius: 13px; background: #24334b; box-shadow: 0 8px 28px #0006; color: #fff; font-size: 14px; transition: opacity .2s, transform .2s }
 .toast.show { opacity: 1; transform: translate(-50%, 0) }
 .loading { padding: 40px; text-align: center; color: var(--muted) }
+.place-panel p { color:var(--muted); line-height:1.55 }
 @media (max-width: 930px) {
   .home-grid { grid-template-columns: minmax(0, 1fr) 230px; gap: 13px }
   .action-grid { gap: 8px }
