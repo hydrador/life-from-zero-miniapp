@@ -23,10 +23,14 @@ function part(items){
 }
 const oval=(x,y,z)=>new THREE.SphereGeometry(1,x<.05?7:12,x<.05?5:9).scale(x,y,z);
 const coat=0xffffff,skin=0xc28b6b,hair=0x30231e,jeans=0x273446,sole=0xd4cdc1;
+function strap(s){
+  const points=[[.12,.33,.18],[.13,.495,.133],[.129,.536,.012],[.126,.48,-.137],[.148,.28,-.091],[.177,.075,.078],[.085,.06,.18]];
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(([x,y,z])=>new THREE.Vector3(s*x,y,z))),16,.017,6,false);
+}
 function humanParts(){
   return {
     jacket:part([
-      [garment([[0,-.055],[.181,-.048],[.19,-.015],[.18,.13],[.207,.37],[.218,.46],[.178,.516],[.077,.56],[0,.56]],.74),coat],
+      [garment([[0,-.055],[.195,-.048],[.204,-.015],[.18,.13],[.207,.37],[.218,.46],[.178,.516],[.077,.56],[0,.56]],.74),coat],
       [oval(.191,.126,.127),coat,0,.435,.075],
       [oval(.073,.112,.073),skin,0,.559,0],
       [new THREE.BoxGeometry(.012,.34,.009),0x29353a,0,.245,-.151],
@@ -49,10 +53,35 @@ function humanParts(){
       [oval(.014,.025,.016),skin,0,-.01,-.104],
       [new THREE.BoxGeometry(.034,.005,.006),0x713c36,0,-.05,-.094],
     ]),
+    helmet:part([
+      [garment([[0,.046],[.139,.046],[.138,.102],[.118,.148],[.079,.179],[0,.195]],1.15),0x1e303e,0,0,.006],
+      [garment([[.138,.046],[.14,.047],[.14,.059],[.138,.061]],1.15),0xd6ac6c,0,0,.006],
+      [oval(.137,.1,.093),0x1e303e,0,.025,.073],
+      [oval(.112,.011,.068),0x142331,0,.053,-.119],
+      ...[-1,1].flatMap(s=>[
+        [oval(.035,.081,.082),0x243b4c,s*.107,.003,.012],
+        [oval(.009,.021,.022),0xbca688,s*.141,.024,-.007],
+        [new THREE.BoxGeometry(.012,.111,.025).rotateX(.49).rotateZ(-s*.34),0x292527,s*.083,-.065,-.028],
+      ]),
+      [oval(.077,.013,.022),0x292527,0,-.116,-.052],
+    ]),
+    cap:part([
+      [oval(.123,.092,.137),0x674537,0,.09,.009],
+      [oval(.107,.013,.084),0x674537,0,.076,-.111],
+    ]),
+    bun:part([
+      [oval(.09,.085,.081),hair,0,.066,.136],
+      [oval(.06,.099,.071),hair,0,-.032,.152],
+      [oval(.064,.013,.069),0xc9a372,0,.009,.15],
+    ]),
     pack:part([
       [garment([[0,-.17],[.13,-.15],[.143,-.09],[.135,.121],[.094,.171],[0,.183]],.55),0x503628,0,.193,.162],
       [new THREE.BoxGeometry(.222,.098,.044),0x93603d,0,.126,.233],
-      ...[-1,1].map(s=>[new THREE.BoxGeometry(.026,.189,.023),0xb58452,.073*s,.252,.225])
+      ...[-1,1].flatMap(s=>[
+        [new THREE.BoxGeometry(.026,.189,.023),0xb58452,.073*s,.252,.225],
+        [strap(s),0x49332b],
+        [new THREE.BoxGeometry(.039,.042,.022),0xb19261,s*.134,.387,-.134],
+      ])
     ]),
     thigh:part([[garment([[0,-.441],[.071,-.426],[.078,-.294],[.097,-.08],[.09,.033],[0,.05]],1.12),jeans]]),
     shin:part([[garment([[0,-.39],[.071,-.372],[.065,-.246],[.081,-.107],[.073,.029],[0,.054]],1.1),jeans]]),
@@ -72,6 +101,16 @@ function humanParts(){
   };
 }
 
+// One cycle spans two steps. The planted foot travels backwards exactly as far
+// as the player travels forwards. During a run both feet can leave the ground.
+function foot(t,reach,stance,run){
+  if(t<=stance)return {forward:reach*(1-2*t/stance),lift:0,pitch:0};
+  const u=(t-stance)/(1-stance),arc=Math.sin(Math.PI*u)**2;
+  // Match horizontal velocity at toe-off and at the next heel strike.
+  const forward=reach*(2*u*u*(3-2*u)-1-2*(1-stance)/stance*u*(1-u)*(1-2*u));
+  return {forward,lift:reach*(.42+.4*run)*arc,pitch:-arc*reach*(.74+run)};
+}
+const reachHeight=p=>.07+p.lift+Math.sqrt(.797**2-p.forward**2);
 function shadowField(scene,n){
   const canvas=document.createElement("canvas");
   canvas.width=canvas.height=64;
@@ -112,16 +151,21 @@ export function cityLife(scene,carParts,grid,avatar,layout){
   for(const [x,z] of [[-6.12,-153],[23.15,-131],[-23.15,-85],[6.12,-47],[-6.12,-8],
                      [23.15,10],[-23.15,44],[6.12,78],[-23.15,119],[23.15,159]]){
     const offset=walkers.length;
-    walkers.push({x,z,dir:offset%2?1:-1,step:offset,low:z-19,high:z+19});
+    const height=[.94,1.04,.98,1.07,.91][offset%5];
+    const width=[1.06,.91,1.16,.98][offset%4];
+    walkers.push({x,z,dir:offset%2?1:-1,yaw:offset%2?Math.PI:0,step:(.37*offset)%1,
+      height,width,low:z-19,high:z+19});
   }
   const shadows=shadowField(scene,walkers.length+2+cars.length);
   const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
   const clothes=[0x4e655a,0x99422d,0x364866,0xb99462,0x4d384b,0x757675,0x1d3035];
   const playerColor={sun:0xca7729,mint:0x287a68,plum:0x783959,sky:0x366a98}[avatar]||0xca7729;
   const parts=humanParts();
+  const accessories={cap:[1,6,9],bun:[2,4,7,10],pack:[0,3,7],helmet:[0]};
   for(const [name,geometry] of Object.entries(parts)){
-    const sided=!["jacket","pack","head"].includes(name);
-    const mesh=new THREE.InstancedMesh(geometry,material,name==="pack"?1:(walkers.length+1)*(sided?2:1));
+    const sided=!["jacket","head"].includes(name)&&!accessories[name];
+    const mesh=new THREE.InstancedMesh(geometry,material,accessories[name]?.length??(walkers.length+1)*(sided?2:1));
+    mesh.name=name;
     mesh.frustumCulled=false;mesh.receiveShadow=true;
     scene.add(mesh); parts[name]=mesh;
     if(name==="jacket"||name==="sleeve"||name==="cuff"){
@@ -145,35 +189,54 @@ export function cityLife(scene,carParts,grid,avatar,layout){
   const ridingOffset=new THREE.Matrix4().makeTranslation(0,0,.235);
   const hipOffset=new THREE.Vector3();
   const transform=new THREE.Object3D(),root=new THREE.Matrix4(),upper=new THREE.Matrix4(),lower=new THREE.Matrix4();
+  const head=new THREE.Matrix4(),jacket=new THREE.Matrix4();
   function set(mesh,i,parent,x,y,z,angle=0,roll=0,heading=0){
     transform.position.set(x,y,z);transform.rotation.set(angle,heading,roll);transform.updateMatrix();
     transform.matrix.premultiply(parent);mesh.setMatrixAt(i,transform.matrix);
     return transform.matrix;
   }
-  function person(i,x,y,z,yaw,phase,stride,ride=false,lean=0){
-    const sw=Math.sin(phase)*stride,bob=Math.abs(Math.cos(phase))*.036*stride;
+  function person(i,x,y,z,yaw,phase,stride,run,ride=false,lean=0){
+    const {height=1,width=1}=walkers[i-1]||{};
+    const reach=.312*stride+.028*run,stance=.5-.19*run;
+    const feet=[foot(phase,reach,stance,run),foot((phase+.5)%1,reach,stance,run)];
+    const hip=Math.min(.867+.055*run,reachHeight(feet[0]),reachHeight(feet[1]));
+    const sway=Math.sin(phase*2*Math.PI)*stride;
     transform.rotation.set(0,yaw,lean);
-    transform.position.set(x,y+(ride?.023:.875+bob),z);
+    transform.position.set(x,y+(ride?.023:hip*height),z);
     if(ride)transform.position.add(hipOffset.set(0,1.052,0).applyQuaternion(transform.quaternion));
+    transform.scale.set(width,height,width);
     transform.updateMatrix();
     root.copy(transform.matrix);
+    transform.scale.setScalar(1);
     if(ride)root.multiply(ridingOffset);
-    set(parts.jacket,i,root,0,0,0,ride?-.2:Math.sin(phase)*.025*stride,ride?0:Math.cos(phase)*.018*stride);
-    set(parts.head,i,root,0,.694,ride?-.147:-.018,ride?-.035:Math.sin(phase*.5)*.035*stride,
-      ride?0:Math.cos(phase*.7)*.025*stride,ride?0:Math.sin(phase*.4)*.06*stride);
-    if(i===0)set(parts.pack,0,root,0,0,0,ride?-.2:0);
+    const pitch=ride?-.2:-.04*stride-.14*run;
+    jacket.copy(set(parts.jacket,i,root,0,0,0,pitch,ride?0:sway*.021,ride?0:sway*.095));
+    head.copy(set(parts.head,i,jacket,0,.694,-.018,-pitch*.84,0,ride?0:-sway*.08));
+    const pack=accessories.pack.indexOf(i);
+    if(pack>=0)parts.pack.setMatrixAt(pack,jacket);
+    for(const name of ["bun","cap"]){
+      const index=accessories[name].indexOf(i);
+      if(index>=0)parts[name].setMatrixAt(index,head);
+    }
+    if(i===0){
+      parts.helmet.visible=ride;
+      if(ride)parts.helmet.setMatrixAt(0,head);
+    }
     for(let j=0;j<2;j++){
-      const s=j?1:-1,k=i*2+j,swing=sw*s;
-      const bend=ride?1.50:Math.max(0,Math.cos(phase)*s)*stride*.68;
-      upper.copy(set(parts.thigh,k,root,s*(ride?.171:.096),0,0,ride?1.32:swing*.56+bend*.36,s*(ride?.36:.018)));
+      const s=j?1:-1,k=i*2+j,{forward,lift,pitch:ankle}=feet[j];
+      // Solve the thigh and shin as a two-link chain to the ankle.
+      const down=hip-.07-lift,a=.417,b=.386;
+      const bend=ride?1.455:Math.acos(THREE.MathUtils.clamp((forward**2+down**2-a*a-b*b)/(2*a*b),-1,1));
+      const angle=ride?1.275:Math.atan2(forward,down)+Math.atan2(b*Math.sin(bend),a+b*Math.cos(bend));
+      upper.copy(set(parts.thigh,k,root,s*(ride?.171:.096),0,0,angle,ride?s*.36:0));
       lower.copy(set(parts.shin,k,upper,0,-.417,0,-bend));
-      set(parts.shoe,k,lower,0,-.386,0,ride?.18:-swing*.52+bend*.43);
-      upper.copy(set(parts.sleeve,k,root,s*.202,.451,ride?-.076:0,ride?.18:-swing*.38,s*(ride?.29:.12)));
-      set(parts.cuff,k,upper,0,-.307,0,ride?1.05:.19);
+      set(parts.shoe,k,lower,0,-.386,0,ride?.18:ankle-angle+bend);
+      upper.copy(set(parts.sleeve,k,ride?root:jacket,s*.202,.451,ride?-.076:0,ride?.18:-forward*1.14-.35*run,s*(ride?.30:.12)));
+      set(parts.cuff,k,upper,0,-.307,0,ride?1.05:.19+.84*run);
     }
     shadows(i,x,y,z,.99,ride?1.92:.83,yaw);
   }
-  let phase=0;
+  let phase=0,stride=0,run=0;
   // Compare a pedestrian with the line between the axles, including the ends.
   function clearance(w,x,z,yaw){
     const dx=w.x-x,dz=w.z-z;
@@ -188,8 +251,11 @@ export function cityLife(scene,carParts,grid,avatar,layout){
     return walkers.some(w=>Math.abs(w.z-z)<1.2&&Math.abs(w.x-x)<1.2&&clearance(w,x,z,yaw)<.53);
   }
   function update(player,bike,dt,distance,lean){
-    phase+=distance*4.4;
-    person(0,player.x,grid.elevation(player.x,player.z),player.z,player.yaw,phase,player.ride?0:Math.min(1,distance/Math.max(.001,dt*1.8)),player.ride,lean);
+    const speed=distance/Math.max(.001,dt);
+    stride=player.ride?0:THREE.MathUtils.damp(stride,Math.min(1,speed/1.35),18,dt);
+    run=player.ride?0:THREE.MathUtils.damp(run,THREE.MathUtils.smoothstep(speed,1.8,4.7),10,dt);
+    if(!player.ride)phase=(phase+distance*(.5-.19*run)/Math.max(.32,2*(.312*stride+.028*run)))%1;
+    person(0,player.x,grid.elevation(player.x,player.z),player.z,player.yaw,phase,stride,run,player.ride,lean);
     shadows(walkers.length+1,bike.x,grid.elevation(bike.x,bike.z),bike.z,.82,2.1,bike.yaw);
     walkers.forEach((w,i)=>{
       const speed=1.03+(i%5)*.083;
@@ -201,8 +267,9 @@ export function cityLife(scene,carParts,grid,avatar,layout){
         const free=[w.z-1.6,w.z+1.6,w.z-3.1,w.z+3.1].find(z=>!grid.blocked(w.x,z,.22)&&gap(w.x,z)>.8);
         if(free!==undefined)w.z=free;
       }else if(next>w.high || next<w.low || grid.blocked(w.x,next,.21) || (approach<.94&&approach<current))w.dir*=-1;
-      else {w.z=next;w.step+=dt*speed*4.8;}
-      person(i+1,w.x,grid.elevation(w.x,w.z),w.z,w.dir>0?Math.PI:0,w.step,.73);
+      else {w.z=next;w.step=(w.step+dt*speed/(1.248*w.width))%1;}
+      w.yaw=THREE.MathUtils.damp(w.yaw,w.dir>0?Math.PI:0,9,dt);
+      person(i+1,w.x,grid.elevation(w.x,w.z),w.z,w.yaw,w.step,1,0);
     });
     for(const part of Object.values(parts))part.instanceMatrix.needsUpdate=true;
     if(!carGroups.length)return;

@@ -6,7 +6,7 @@ import {GLTFLoader} from "./vendor/three/examples/jsm/loaders/GLTFLoader.js";
 import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.module.js";
 import {places,sights} from "./places.mjs?v=city13";
 import {streetGrid} from "./navigation.mjs?v=city13";
-import {cityLife} from "./city-life.js?v=city13";
+import {cityLife} from "./city-life.js?v=city14";
 import {cityHud} from "./city-hud.js?v=city13";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
