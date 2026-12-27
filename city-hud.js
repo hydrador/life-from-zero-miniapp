@@ -1,13 +1,12 @@
 import {places,sights,destinationName} from "./places.mjs?v=city13";
 import {routeAngle} from "./navigation.mjs?v=city17";
 
-const names=["Вокзальная","Северная","Музейная","Литейная","Соборная","Театральная","Садовая","Почтовая","Южная","Парковая"];
 const destinations=[...places,...sights];
 let px,py;
 function mapMarkup(layout){
   const [east,south]=layout.limits;
   px=x=>195+x*184/(east*2);py=z=>146+z*280/(south*2);
-  const marks=layout.crossings.map((z,i)=>`<text x="7" y="${py(z)+4}">${names[i]}</text>
+  const marks=layout.crossings.map((z,i)=>`<text x="7" y="${py(z)+4}">${layout.streetNames[i]}</text>
     <path d="M${px(-east)} ${py(z)}H${px(east)}" stroke="#647573" stroke-width="${Math.max(3,5.5*280/(south*2))}"/>`).join("");
   const vertical=[-18.5,0,18.5].map(x=>`<path d="M${px(x)} 6V286" stroke="${x?"#647573":"#af9871"}" stroke-width="${(x?3.5:4.5)*184/(east*2)}"/>`).join("");
   const buildings=layout.blocks.map(([x,z,w,h])=>`<rect x="${px(x-w)}" y="${py(z-h)}" width="${w*2*184/(east*2)}" height="${h*2*280/(south*2)}" rx="2" fill="#404f50"/>`).join("");
@@ -17,8 +16,12 @@ function mapMarkup(layout){
     <rect x="97" y="5" width="196" height="282" rx="8" fill="#283c3b"/>${buildings}${vertical}${marks}${paths}${dots}
     <polyline class="map-line" stroke="#ffcd75" stroke-width="3" stroke-linejoin="round" fill="none"/>
     <polyline class="map-drive" stroke="#79e8d0" stroke-width="3" stroke-linejoin="round" fill="none"/>
-    <circle class="map-goal" r="6" fill="#fa984d" stroke="#ffdfab" stroke-width="2"/>
-    <g class="map-parking"><circle r="8" fill="#79e8d0"/><path d="M-2 5V-4H1Q6-4 4-1Q4 1 1 1H-2" stroke="#152932" stroke-width="1.8" fill="none"/></g>
+    <circle class="map-goal" r="4" fill="#fa984d" stroke="#ffdfab" stroke-width="2"/>
+    <g class="map-parking">
+      <path d="M0 0L-4 -11H4Z" fill="#79e8d0"/>
+      <circle cy="-17" r="8.5" fill="#79e8d0" stroke="#152932"/>
+      <path d="M-2 -12V-21H1Q6-21 4-18Q4-16 1-16H-2" stroke="#152932" stroke-width="1.8" fill="none"/>
+    </g>
     <rect class="map-bike" width="9" height="9" rx="2" fill="#a2e3bf" stroke="#17352b" stroke-width="2"/>
     <circle class="map-player" r="5" fill="#44beff" stroke="white" stroke-width="2"/>
     </svg>`;
@@ -57,7 +60,7 @@ export function cityHud(host,day){
   const bearing=find(".city-bearing"),distance=find(".city-distance");
   let parking=null,angle=0,remaining="";
   const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
-  let tipUntil=0,selected,points=[],player,bike,roads,courts,streetEnd,selectRoute,clearControls,currentStop;
+  let tipUntil=0,selected,points=[],player,bike,roads,names,courts,streetEnd,selectRoute,clearControls,currentStop;
   function showPlaces(){
     const match=search.value.toLowerCase().trim().replaceAll("ё","е");
     const near=destinations.filter(p=>(destinationName(p)+" "+p.address).toLowerCase().replaceAll("ё","е").includes(match))
@@ -106,7 +109,7 @@ export function cityHud(host,day){
     setup(layout,p,b,select,clear,stop){
       currentStop=stop;
       player=p;bike=b;selectRoute=select;clearControls=clear;roads=layout.crossings;
-      courts=layout.courts;
+      names=layout.streetNames;courts=layout.courts;
       streetEnd=layout.limits[1];
       find(".city-map").innerHTML=mapMarkup(layout);loader.remove();
     },

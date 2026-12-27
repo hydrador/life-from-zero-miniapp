@@ -7,7 +7,7 @@ import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.m
 import {places,sights} from "./places.mjs?v=city13";
 import {streetGrid} from "./navigation.mjs?v=city17";
 import {cityLife} from "./city-life.js?v=city17";
-import {cityHud} from "./city-hud.js?v=city17";
+import {cityHud} from "./city-hud.js?v=city18";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
 const storageKey="life-city-street-v2";
@@ -184,22 +184,25 @@ function dressMaterial(m,night,anisotropy,leaves,streetMap,windows,headlamp){
     m.onBeforeCompile=shader=>{
       shader.uniforms.cityNight={value:night?1:0};
       shader.uniforms.boulevardRooms={value:windows};
-      shader.vertexShader="varying vec3 panePosition;\n"+shader.vertexShader.replace("#include <project_vertex>",`
+      const paneVars="varying vec3 panePosition; varying vec3 paneLocal;\n";
+      shader.vertexShader=paneVars+shader.vertexShader.replace("#include <project_vertex>",`
         #include <project_vertex>
         panePosition=(modelMatrix*vec4(transformed,1.)).xyz;
+        paneLocal=vec3(uv,abs((mat3(modelMatrix)*normal).x));
       `);
-      shader.fragmentShader="varying vec3 panePosition; uniform float cityNight; uniform sampler2D boulevardRooms;\n"+shader.fragmentShader.replace("#include <emissivemap_fragment>",`
+      shader.fragmentShader=paneVars+"uniform float cityNight; uniform sampler2D boulevardRooms;\n"+shader.fragmentShader.replace("#include <emissivemap_fragment>",`
         #include <emissivemap_fragment>
         #ifndef USE_INSTANCING
         vec3 p=panePosition;
         if(abs(p.x)>6.0){
           vec3 ray=normalize(p-cameraPosition);
-          float u=abs(dFdx(p.z))+abs(dFdy(p.z))>.001?p.z:p.x;
-          float unitId=floor(u*.39)+floor(p.y*.35)*47.+sign(p.x)*31.;
+          bool avenue=paneLocal.z>.5;
+          float u=avenue?p.z:p.x;
+          // Keep the entire window, including its rounded head, on the same light switch.
+          float unitId=floor((u-paneLocal.x)*2.+.5)+floor((p.y-paneLocal.y-.6)/3.)*47.+sign(p.x)*31.;
           float shade=fract(sin(unitId*61.41)*921.312);
           float lit=step(.51,shade);
-          float depth=ray.z/(abs(ray.x)+.35);
-          float blinds=.62+.25*sin(47.*u)+.1*sin(17.*u);
+          float depth=avenue?ray.z/(abs(ray.x)+.35):ray.x/(abs(ray.z)+.35);
           vec3 glow=vec3(1.,.61,.28);
           float wall=abs(p.x);
           bool retail=(wall>6.76&&wall<6.87)||(wall>30.46&&wall<30.57);
@@ -224,8 +227,13 @@ function dressMaterial(m,night,anisotropy,leaves,streetMap,windows,headlamp){
             float spot=length(vec2(fract(roomX*.66)-.5,roomY-2.67));
             totalEmissiveRadiance+=(glow*(.022+.046*shade+.083*shelf+1.55*exp(-spot*20.))+.16*cover*stock)*(.60+cityNight);
           }else{
-            float curtain=step(.54,fract(shade*7.));
-            totalEmissiveRadiance+=mix(vec3(.74,.82,1.),glow,shade)*blinds*(curtain*.075+lit*cityNight*.86);
+            float offset=paneLocal.x+depth*.085;
+            float edge=.09+.39*fract(shade*7.);
+            float curtain=smoothstep(edge-.025,edge+.025,abs(offset));
+            float nearby=1.-smoothstep(8.,26.,length(vViewPosition));
+            float folds=.64+nearby*(.21*sin(47.*offset)+.09*sin(17.*offset));
+            float light=mix(.85,folds*.65,curtain);
+            totalEmissiveRadiance+=mix(vec3(.74,.82,1.),glow,shade)*(folds*curtain*.105+light*lit*cityNight*.81);
           }
           vec2 opposite=vec2(u+depth*7.,p.y+ray.y*7.);
           float pane=step(.31,fract(opposite.x*.41))*step(.42,fract(opposite.y*.326));
@@ -298,7 +306,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   const input={x:0,z:0},keys=new Set(),events=new AbortController();
   const listen=(el,name,cb)=>el.addEventListener(name,cb,{signal:events.signal});
   const night=day%2===0;
-  let renderer,sun,frame,observer,grid,traffic,scooter,paintPath,streetMap,windows,near=null,canRide=false,target=null,parking=null;
+  let renderer,sun,frame,observer,grid,cameraEdge,traffic,scooter,paintPath,streetMap,windows,near=null,canRide=false,target=null,parking=null;
   let last=0,ended=false,failed=false,ready=false,drag=null,acceleration=0,distance=5.8,routeCell="",wheels=[];
   let {player,bike}=trip,viewYaw=trip.heading,viewTilt=trip.tilt,ground,lean=0;
   const headlamp=new THREE.Vector4(0,0,0,0);
@@ -343,6 +351,11 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       const width=Math.max(1,host.clientWidth),height=Math.max(1,host.clientHeight);
       renderer.setSize(width,height,false);
       camera.aspect=width/height;camera.fov=width<height?70:55;camera.updateProjectionMatrix();
+      // Resizing clears the WebGL canvas while the phone pauses the simulation.
+      if(ready&&phone.open&&!ended){
+        updateVisibility(camera,renderer.shadowMap.needsUpdate);
+        renderer.render(scene,camera);
+      }
     };
     observer=new ResizeObserver(resize);observer.observe(host);resize();
     listen(canvas,"webglcontextlost",e=>{e.preventDefault();fail(new Error("WebGL context lost"));});
@@ -353,7 +366,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    asset.load(new URL("./assets/detailed-world.glb?v=city16",import.meta.url).href,gltf=>{
+    asset.load(new URL("./assets/detailed-world.glb?v=city18",import.meta.url).href,gltf=>{
       if(ended||failed){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
@@ -378,6 +391,8 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
         for(const m of materials)dressMaterial(m,night,Math.min(4,renderer.capabilities.getMaxAnisotropy()),leaves,streetMap,windows,headlamp);
         tailLamp=[...materials].find(m=>m.name==="Tail lamp");
         grid=streetGrid(layout);
+        // Keep the near plane clear of the address plates on both outer avenues.
+        cameraEdge=layout.limits[0]-.08;
         grid.navigate(0,0);
         const unreachable=places.filter(p=>grid.blocked(p.doorX,p.doorZ)||!grid.waypoints(p.doorX,p.doorZ).length);
         console.assert(!unreachable.length,"Unreachable entrances",unreachable);
@@ -539,8 +554,9 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     // Look out over the shoulder in tight spaces instead of aiming at the pavement.
     const ahead=1.42+1.53*close;
     const height=h+Math.tan(viewTilt)*distance+.27+close*.87+boom.lift;
-    camera.position.set(x+s*distance,Math.min(boom.ceiling,height),z+c*distance);
-    camera.lookAt(x-s*ahead,h-.14,z-c*ahead);
+    const eyeX=THREE.MathUtils.clamp(x+s*distance,-cameraEdge,cameraEdge);
+    camera.position.set(eyeX,Math.min(boom.ceiling,height),z+c*distance);
+    camera.lookAt(eyeX-s*(distance+ahead),h-.14,z-c*ahead);
     updateVisibility(camera,renderer.shadowMap.needsUpdate);
     renderer.render(scene,camera);frame=requestAnimationFrame(render);
   }

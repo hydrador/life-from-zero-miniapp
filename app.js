@@ -1,5 +1,5 @@
 import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs?v=city13";
-import {mountWorld} from "./world.js?v=city17";
+import {mountWorld} from "./world.js?v=city18";
 import {gameInsets} from "./mobile.mjs?v=city13";
 import {places, placeDetails, sights} from "./places.mjs?v=city13";
 
