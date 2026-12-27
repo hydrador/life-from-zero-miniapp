@@ -1,5 +1,9 @@
 :root {
   color-scheme: dark;
+  --safe-top:max(env(safe-area-inset-top,0px),var(--game-top,0px));
+  --safe-bottom:max(env(safe-area-inset-bottom,0px),var(--game-bottom,0px));
+  --safe-right:max(env(safe-area-inset-right,0px),var(--game-right,0px));
+  --safe-left:max(env(safe-area-inset-left,0px),var(--game-left,0px));
   --bg: #0e1626;
   --panel: #182337;
   --line: #2b3a51;
@@ -17,7 +21,8 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px }
 button:disabled { cursor: not-allowed }
 svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none }
 .symbols { position: absolute; width: 0; height: 0; overflow: hidden }
-.topbar { border-bottom: 1px solid #29364b; background: #111a2bdf }
+.topbar { padding-top:var(--safe-top); border-bottom: 1px solid #29364b; background: #111a2bdf }
+body:not(:has(.world-shell)) { padding:0 var(--safe-right) var(--safe-bottom) var(--safe-left) }
 .topbar-inner { max-width: 1224px; padding: 14px 28px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 74px }
 .brand { display: flex; align-items: center; text-align: left; gap: 11px; padding: 0; flex: 1 }
 .brand img { border-radius: 14px; border: 1px solid #efb75c; box-shadow: 0 2px 14px #f4a83c25 }
@@ -171,7 +176,7 @@ button:hover .card-art img { transform: translateY(-3px) scale(1.035) }
   .brand small { font-size: 11px }
   .help-button { flex: none; padding: 8px; border: 1px solid var(--line); border-radius: 10px }
   .help-button span { display: none }
-  .navigation { position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); background: #141f31f5; backdrop-filter: blur(12px); justify-content: space-around }
+  .navigation { position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 6px calc(10px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(10px + var(--safe-left)); background: #141f31f5; backdrop-filter: blur(12px); justify-content: space-around }
   .navigation button { flex: 1; flex-direction: column; gap: 3px; padding: 7px 4px; font-size: 11px }
   .navigation button[aria-current="page"] { box-shadow: none; background: #39323e }
   .shell { padding: 14px 14px 94px }
@@ -207,7 +212,7 @@ button:hover .card-art img { transform: translateY(-3px) scale(1.035) }
   .track-list { grid-template-columns: 1fr }
   .avatar-list { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .property-card .card-art { height: 175px }
-  .toast { bottom: 76px }
+  .toast { bottom: calc(76px + var(--safe-bottom)) }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; scroll-behavior: auto !important }

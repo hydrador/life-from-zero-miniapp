@@ -1,10 +1,11 @@
 import * as THREE from "three";
+import {bindDrag,citySwipes} from "./mobile.mjs?v=city10";
 import {GLTFLoader} from "./vendor/three/examples/jsm/loaders/GLTFLoader.js";
 import {MeshoptDecoder} from "./vendor/three/examples/jsm/libs/meshopt_decoder.module.js";
-import {places,sights} from "./places.mjs?v=city9";
-import {streetGrid} from "./navigation.mjs?v=city9";
-import {cityLife} from "./city-life.js?v=city9";
-import {cityHud} from "./city-hud.js?v=city9";
+import {places,sights} from "./places.mjs?v=city10";
+import {streetGrid} from "./navigation.mjs?v=city10";
+import {cityLife} from "./city-life.js?v=city10";
+import {cityHud} from "./city-hud.js?v=city10";
 
 const spawn=()=>({player:{x:0,z:1.75,yaw:0,ride:false},bike:{x:1.28,z:1.44,yaw:0},heading:0,tilt:.205,target:null});
 const storageKey="life-city-street-v2";
@@ -180,7 +181,15 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   const night=day%2===0;
   let renderer,sun,frame,observer,grid,traffic,scooter,paintPath,near=null,canRide=false,target=null;
   let last=0,ended=false,ready=false,drag=null,acceleration=0,distance=5.8,routeCell="",wheels=[];
-  let {player,bike}=trip,viewYaw=trip.heading;
+  let {player,bike}=trip,viewYaw=trip.heading,viewTilt=trip.tilt,ground;
+  let restoreSwipes;
+  function lockSwipes(){
+    if(!ended&&ready&&!restoreSwipes)restoreSwipes=citySwipes(window.Telegram?.WebApp);
+  }
+  function unlockSwipes(){
+    restoreSwipes?.();restoreSwipes=undefined;
+  }
+  listen(window,"telegramready",lockSwipes);
   function save(){
     trip.target=target?.id||null;
     try{sessionStorage.setItem(storageKey,JSON.stringify(trip));}catch{}
@@ -188,14 +197,14 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   function stop(){
     if(ended)return;
     ended=true;if(ready)save();
-    events.abort();cancelAnimationFrame(frame);observer?.disconnect();
+    unlockSwipes();events.abort();cancelAnimationFrame(frame);observer?.disconnect();
     if(phone.open)phone.close();
     dispose(scene);scene.environment?.dispose();sun?.shadow.dispose();renderer?.dispose();
   }
   function fail(error){
     if(ended)return;
     console.error("City",error);
-    ready=false;cancelAnimationFrame(frame);
+    ready=false;unlockSwipes();cancelAnimationFrame(frame);
     if(!loader.isConnected)host.append(loader);
     hud.error("Проверь соединение и поддержку WebGL 2 в браузере.",()=>onEnter("retry"));
   }
@@ -219,7 +228,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
       scene.environment=texture;scene.background=texture;
     });
     const asset=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    asset.load(new URL("./assets/detailed-world.glb?v=city9",import.meta.url).href,gltf=>{
+    asset.load(new URL("./assets/detailed-world.glb?v=city10",import.meta.url).href,gltf=>{
       if(ended){dispose(gltf.scene);return;}
       try{
         const model=gltf.scene,cars=[],materials=new Set();
@@ -260,7 +269,8 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
         const id=initialTarget||trip.target||(delivery?"editorial":null);
         selectRoute(id==="bike"&&!player.ride ? {id:"bike",label:"Мой мопед",doorX:bike.x,doorZ:bike.z}
           : [...places,...sights].find(p=>p.id===id)||null,!!initialTarget);
-        last=performance.now();render(last);
+        viewYaw=trip.heading;ground=grid.elevation(player.x,player.z);
+        lockSwipes();last=performance.now();render(last);
       }catch(e){fail(e);}
     },e=>{
       if(e.total>0)find(".city-loader progress").value=e.loaded/e.total;
@@ -286,8 +296,7 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     refreshPath();
   }
   function clearControls(){
-    keys.clear();input.x=input.z=0;drag=null;acceleration=0;
-    thumb.style.transform="";
+    keys.clear();resetStick();resetCamera();acceleration=0;
   }
   function useBike(){
     if(!ready||phone.open)return;
@@ -336,8 +345,11 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     const held=name=>Number(keys.has("Key"+name)||keys.has("Arrow"+({A:"Left",D:"Right",W:"Up",S:"Down"})[name]));
     const sx=held("D")-held("A")+input.x,sz=held("S")-held("W")+input.z;
     trip.heading+=((keys.has("KeyQ")?1:0)-(keys.has("KeyR")?1:0))*dt*1.95;
+    const turn=trip.heading-viewYaw;
+    viewYaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-24*dt));
+    viewTilt=THREE.MathUtils.damp(viewTilt,trip.tilt,24,dt);
     const length=Math.hypot(sx,sz);
-    const c=Math.cos(trip.heading),s=Math.sin(trip.heading);
+    const c=Math.cos(viewYaw),s=Math.sin(viewYaw);
     const x0=player.x,z0=player.z,yaw0=player.yaw;
     const speed=(player.ride?8.7:(keys.has("ShiftLeft")?4.7:2.95))*Math.min(length,1);
     acceleration=THREE.MathUtils.damp(acceleration,length>.09?speed:0,player.ride?5.5:19,dt);
@@ -383,18 +395,20 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
     scooter.position.set(bike.x,grid.elevation(bike.x,bike.z)+.03,bike.z);
     scooter.rotation.y=bike.yaw;
     if(target&&routeCell!==Math.round(x*2)+","+Math.round(z*2))refreshPath();
-    const boom=grid.cameraSpace(x,z,trip.heading,ride?6.55:5.4);
-    viewYaw=boom.yaw;
+    const boom=grid.cameraSpace(x,z,viewYaw,ride?6.55:5.4);
     const s=Math.sin(viewYaw),c=Math.cos(viewYaw);
-    distance=Math.max(2.1,Math.min(boom.distance,THREE.MathUtils.damp(distance,boom.distance,7,dt)));
+    distance=Math.min(boom.distance,THREE.MathUtils.damp(distance,boom.distance,7,dt));
     proximity();
-    const h=grid.elevation(x,z)+1.38;
-    camera.position.set(x+s*distance,h+Math.tan(trip.tilt)*distance+.27,z+c*distance);
-    camera.lookAt(x-s*1.42,h-.14,z-c*1.42);
+    ground=THREE.MathUtils.damp(ground,grid.elevation(x,z),14,dt);
+    const h=ground+1.38,close=1-THREE.MathUtils.smoothstep(distance,.2,2.1);
+    const ahead=1.42-.86*close;
+    camera.position.set(x+s*distance,h+Math.tan(viewTilt)*distance+.27+close*1.15,z+c*distance);
+    camera.lookAt(x-s*ahead,h-.14,z-c*ahead);
     renderer.render(scene,camera);frame=requestAnimationFrame(render);
   }
   listen(window,"blur",clearControls);
-  listen(window,"pagehide",save);
+  listen(document,"visibilitychange",()=>{if(document.hidden)clearControls();});
+  listen(window,"pagehide",()=>{clearControls();save();});
   listen(window,"keydown",e=>{
     if(!ready||phone.open||e.altKey||e.ctrlKey||e.metaKey)return;
     if(["KeyW","KeyA","KeyS","KeyD","KeyQ","KeyR","ArrowUp","ArrowLeft","ArrowRight","ArrowDown","ShiftLeft"].includes(e.code)){
@@ -404,22 +418,18 @@ export function mountWorld(host,{onEnter=()=>{},onVisit,tourStop,day=1,avatar="s
   });
   listen(window,"keyup",e=>keys.delete(e.code));
   function stickMove(e){
-    if(!stick.hasPointerCapture(e.pointerId))return;
     const r=stick.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dz=e.clientY-r.top-r.height/2;
     const max=r.width*.335,scale=Math.max(max,Math.hypot(dx,dz));
     input.x=dx/scale;input.z=dz/scale;
     thumb.style.transform=`translate(${input.x*max}px,${input.z*max}px)`;
   }
-  listen(stick,"pointerdown",e=>{stick.setPointerCapture(e.pointerId);stickMove(e);});
-  listen(stick,"pointermove",stickMove);
-  listen(stick,"lostpointercapture",()=>{input.x=input.z=0;thumb.style.transform="";});
-  listen(canvas,"pointerdown",e=>{canvas.setPointerCapture(e.pointerId);drag=e;});
-  listen(canvas,"pointermove",e=>{
-    if(e.pointerId!==drag?.pointerId)return;
+  const resetStick=bindDrag(stick,listen,stickMove,stickMove,()=>{
+    input.x=input.z=0;thumb.style.transform="";
+  });
+  const resetCamera=bindDrag(canvas,listen,e=>{drag=e;},e=>{
     trip.heading-=(e.clientX-drag.clientX)*.006;
     trip.tilt=THREE.MathUtils.clamp(trip.tilt+(e.clientY-drag.clientY)*.004,-.05,.68);drag=e;
-  });
-  listen(canvas,"lostpointercapture",()=>{drag=null;});
+  },()=>{drag=null;});
   hud.use.onclick=interact;find(".city-park").onclick=useBike;
   return stop;
 }

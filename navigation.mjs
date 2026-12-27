@@ -26,27 +26,31 @@ export function streetGrid({limits:[east,south],blocks,props,crossings}) {
     const a=Math.abs(x);
     return ((a>5 && a<15) || a>22) && (a>25.1 || !crossings.some(c=>Math.abs(z-c)<4)) ? .115 : .01;
   }
-  // Keep the sight line outside awnings. Pull sideways rather than zooming into the avatar.
+  // Keep the requested yaw. Each step fits inside the free space up to the nearest facade.
   const poles=props.filter(([, ,w,d])=>w<=.25&&d<=.25);
   function cameraSpace(x,z,yaw,limit){
-    let best={yaw,distance:0,score:-Infinity};
-    const near=blocks.filter(([a,b,w,h])=>Math.abs(a-x)<w+limit+1&&Math.abs(b-z)<h+limit+1);
-    const streetProps=poles.filter(([a,b])=>Math.abs(a-x)<limit+1&&Math.abs(b-z)<limit+1);
-    for(let i=0;i<=24;i++){
-      const offset=Math.ceil(i/2)*(i%2?1:-1)*.243;
-      const angle=yaw+offset,dx=Math.sin(angle),dz=Math.cos(angle);
-      let distance=limit;
-      for(let d=.42;d<limit;d+=.22){
-        const u=x+dx*d,v=z+dz*d;
-        if(hits(near,u,v,Math.min(.92,.125*d)) || (d>.8&&hits(streetProps,u,v,d>2.8?.64:.2))){
-          distance=d-.21;break;
-        }
+    const dx=Math.sin(yaw),dz=Math.cos(yaw);
+    let distance=0;
+    for(let i=0;i<16 && distance<limit;i++){
+      const u=x+dx*distance,v=z+dz*distance;
+      let step=limit-distance;
+      for(const [a,b,w,h] of blocks){
+        step=Math.min(step,Math.max(Math.abs(u-a)-w,Math.abs(v-b)-h)-.16);
       }
-      const score=Math.min(distance,5.1)-Math.abs(offset)*.96;
-      if(score>best.score)best={yaw:angle,distance,score};
-      if(distance>=5.1)break;
+      if(step<.001)break;
+      distance+=step;
     }
-    return best;
+    // Ease in before a thin pole crosses the line of sight.
+    for(const [a,b,w,h] of poles){
+      const along=(a-x)*dx+(b-z)*dz;
+      if(along<=0 || along>distance+1)continue;
+      const side=Math.abs((a-x)*dz-(b-z)*dx);
+      const radius=Math.hypot(w,h)+.09;
+      const blend=Math.min(1,Math.max(0,(side-radius)/.8,1-along/.48));
+      const stop=Math.max(.12,along-radius);
+      if(stop<distance)distance=stop+(distance-stop)*blend*blend*(3-2*blend);
+    }
+    return {yaw,distance};
   }
 
   // Cache a flood from the destination. Moving the player only retraces the last few streets.

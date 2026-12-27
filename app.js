@@ -1,6 +1,7 @@
-import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs?v=city9";
-import {mountWorld} from "./world.js?v=city9";
-import {places, placeDetails, sights} from "./places.mjs?v=city9";
+import {newGame, normalizeSave, level, career, currentEvent, applyAction, tracks, trackChangeCost, dailyGoal, achievements, storyChapter, districtArt, avatars} from "./game.mjs?v=city10";
+import {mountWorld} from "./world.js?v=city10";
+import {gameInsets} from "./mobile.mjs?v=city10";
+import {places, placeDetails, sights} from "./places.mjs?v=city10";
 
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
@@ -71,15 +72,23 @@ async function telegram() {
     await new Promise(resolve => {
       const script = document.createElement("script");
       script.src = "https://telegram.org/js/telegram-web-app.js";
-      script.onload = script.onerror = resolve;
+      script.onload = ()=>{connectTelegram();resolve();};
+      script.onerror = resolve;
       document.head.append(script);
       setTimeout(resolve, 3500);
     });
-  }
+  }else connectTelegram();
+  const tg=window.Telegram?.WebApp;
+  if(tg?.isVersionAtLeast?.("6.9") && tg.CloudStorage)cloud=tg.CloudStorage;
+}
+
+function connectTelegram(){
   const tg = window.Telegram?.WebApp;
   if (!tg) return;
-  tg.ready(); tg.expand();
-  if (tg.isVersionAtLeast?.("6.9") && tg.CloudStorage) cloud = tg.CloudStorage;
+  gameInsets(tg,document.documentElement);
+  tg.ready();
+  if(!tg.isFullscreen)tg.expand();
+  window.dispatchEvent(new Event("telegramready"));
 }
 
 function stat(label, value, symbol, color, extra = "") {
